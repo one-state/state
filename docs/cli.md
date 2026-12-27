@@ -22,6 +22,11 @@ nothing. Agent configs are only extended: everything else in them keeps its orde
 and each file gets a `.before-state` copy the first time. A file that is not plain JSON is left
 alone, and `state up` says that this agent has no hooks.
 
+In a terminal it also asks, once, whether the agents may call State's tools without asking you, and
+on a yes adds that rule to the settings of Claude Code and of Antigravity's CLI
+([which rule, and where](agents.md#may-the-agents-call-states-tools)). A script is not asked and
+nothing changes.
+
 Where `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names another settings folder in your shell, that folder is
 wired, and the usual one (`~/.claude`, `~/.codex`) too if it is there: agents started from a desktop
 read that one. It is remembered, so `state up` and `state down --unwire` from any other shell reach it too. After State was installed in another place, `state up` puts the hooks and MCP
@@ -34,7 +39,7 @@ commands find it. A daemon that runs on the old address moves: a data folder has
 ### `state status`
 
 Is it working: whether the daemon runs and is this build, which agents are wired and what is
-missing, and which agents it has heard from, the last one and when. Exits with 1 when it does not run. A line `WATCHING` says that the system
+missing, whether they may call State's tools, and which agents it has heard from, the last one and when. Exits with 1 when it does not run. A line `WATCHING` says that the system
 does not let the daemon watch all your worktrees, and which limit to raise (on Linux all your
 programs share `fs.inotify.max_user_instances` and `max_user_watches`, and editors take many).
 
@@ -97,10 +102,12 @@ See [Connect machines](connect.md).
 
 Writes hooks and the MCP server into a repository (default: the current folder):
 `.claude/settings.json` (Claude Code hooks), `.mcp.json` (MCP server `state`), `.codex/hooks.json`
-(Codex hooks; approve them once in Codex with `/hooks`). It adds State's entries and leaves the
+(Codex hooks; approve them once in Codex with `/hooks`), `.agents/hooks.json` and
+`.agents/mcp_config.json` (Antigravity's hooks and MCP server). It adds State's entries and leaves the
 rest of each file as it is, with a `.before-state` copy the first time. A file it cannot read as
 plain JSON (a comment, a trailing comma) stays untouched: it says so and exits with 1. Prints the
-commands to register your own agent as operator and Codex's MCP server.
+commands to register your own agent as operator and Codex's MCP server, and the rules that allow
+State's tools: those belong in your own settings, not in a repository.
 
 ### `state mcp KIND`
 

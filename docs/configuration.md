@@ -89,6 +89,7 @@ On a machine (local daemon or edge):
   config.json     saved connections (mode 0600): see below
   addr            the daemon's address, when it is not 127.0.0.1:7777
   dir             the data directory, when `state up` was given another STATE_DIR (always in ~/.state)
+  agent-permissions.json  what you answered when asked to allow State's tools (always in ~/.state)
   agent-folders   settings folders wired because CLAUDE_CONFIG_DIR or CODEX_HOME named them (always in ~/.state)
   operator.token  the human's key to this daemon (mode 0600): see Security
   processes.json  which process each session runs in

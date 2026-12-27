@@ -8,8 +8,8 @@ use crate::git::GitInfo;
 use crate::hub::Config;
 use crate::replies::plural;
 use crate::usage::fail;
-use crate::wiring::{self, merge_mcp, wire_hooks, Plan, Wired};
-use crate::{address, client, connect};
+use crate::wiring::{self, merge_antigravity_hooks, merge_mcp, wire_hooks, Plan, Wired};
+use crate::{address, client, connect, grants};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -38,18 +38,21 @@ pub fn install(repo: &str) {
         (".claude/settings.json", "Claude Code's hooks", wire_hooks(&repo.join(".claude/settings.json"), "claude", &plan)),
         (".mcp.json", "Claude Code's MCP server \"state\"", merge_mcp(&repo.join(".mcp.json"), &["mcp", "claude"], &plan)),
         (".codex/hooks.json", "Codex's hooks (approve them once in Codex: /hooks)", wire_hooks(&repo.join(".codex/hooks.json"), "codex", &plan)),
+        (".agents/hooks.json", "Antigravity's hooks", merge_antigravity_hooks(&repo.join(".agents/hooks.json"), &plan)),
+        (".agents/mcp_config.json", "Antigravity's MCP server \"state\"", merge_mcp(&repo.join(".agents/mcp_config.json"), &["mcp", "antigravity"], &plan)),
     ] {
         match r {
-            Ok(true) => println!("  {file:<22} {what}: added"),
-            Ok(false) => println!("  {file:<22} {what}: already there"),
+            Ok(true) => println!("  {file:<24} {what}: added"),
+            Ok(false) => println!("  {file:<24} {what}: already there"),
             Err(e) => {
                 failed = true;
-                println!("  {file:<22} NOT WIRED: {e}");
+                println!("  {file:<24} NOT WIRED: {e}");
             }
         }
     }
     println!("Your own Claude Code as operator (any folder):\n  claude mcp add --scope user state-operator -- {e} mcp operator");
     println!("Codex MCP (once per machine):\n  codex mcp add state -- {e} mcp codex");
+    println!("May the agents call State's tools without asking you? A program that runs unattended refuses them otherwise:\n  Claude Code   \"mcp__state__*\" in permissions.allow of ~/.claude/settings.json, or claude --allowedTools 'mcp__state__*'\n  Antigravity   \"mcp(state/*)\" in permissions.allow of ~/.gemini/antigravity-cli/settings.json, and no \"mcp(*)\" in its deny");
     if failed {
         std::process::exit(1)
     }
@@ -96,6 +99,13 @@ fn say_wired(wired: &[Wired], todo: &str) {
     }
 }
 
+/// Where State's tools are not allowed, nobody is asked now: what to do about it.
+fn say_grants(wired: &mut [Wired]) {
+    for w in wired {
+        w.notes.extend(w.grant.as_ref().and_then(|g| g.note()));
+    }
+}
+
 pub fn up(args: &[String]) {
     let o = parse(args);
     if o.dry {
@@ -126,7 +136,11 @@ pub fn up(args: &[String]) {
     };
 
     // 3. the agents
-    let wired = wiring::agents(&Plan { add: true, dry: o.dry, operator: o.operator });
+    let mut wired = wiring::agents(&Plan { add: true, dry: o.dry, operator: o.operator });
+    let asks = !o.dry && grants::someone_answers();
+    if !asks {
+        say_grants(&mut wired);
+    }
 
     println!("{}", if o.dry { "State would be up:" } else { "State is up." });
     line("daemon", &format!("http://{}  {daemon}", address::call()));
@@ -148,6 +162,12 @@ pub fn up(args: &[String]) {
     say_wired(&wired, if o.dry { "would add" } else { "NOT WIRED:" });
     if let Some(url) = &cloud {
         line("cloud MCP", &format!("{url}/mcp  for agents without a machine (token: Add machine in the dashboard)"));
+    }
+    if asks {
+        let (mut answers, mut out) = (std::io::stdin().lock(), std::io::stdout());
+        for said in wired.iter().filter_map(|w| w.grant.as_ref()?.ask(&mut answers, &mut out)) {
+            println!("{}", said.unwrap_or_else(|e| e));
+        }
     }
     println!();
     if o.dry {
@@ -295,7 +315,9 @@ pub fn status() {
     println!("{}", if up { "State is up." } else { "State is NOT running. Start it: state up" });
     line("daemon", &format!("http://{}{daemon}", address::call()));
     line("data", &crate::data_dir().display().to_string());
-    say_wired(&wiring::agents(&Plan { add: true, dry: true, operator: false }), "NOT WIRED, or by an older version (state up puts it right):");
+    let mut wired = wiring::agents(&Plan { add: true, dry: true, operator: false });
+    say_grants(&mut wired);
+    say_wired(&wired, "NOT WIRED, or by an older version (state up puts it right):");
     if up {
         let v = client::rpc("state.snapshot", json!({})).unwrap_or_default();
         let mut seen: Vec<(i64, String)> = v["agents"].as_array().into_iter().flatten().filter_map(|a| Some((a["last_seen"].as_i64()?, a["name"].as_str().or(a["id"].as_str())?.to_string()))).collect();

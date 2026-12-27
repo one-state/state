@@ -5,6 +5,7 @@
 //! first change to a file keeps a `<file>.before-state` copy.
 
 use crate::daemon::{exe, run};
+use crate::grants::{self, Grant};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,7 +24,7 @@ fn hook_cmd(kind: &str) -> String {
     }
 }
 
-fn on_path(bin: &str) -> bool {
+pub fn on_path(bin: &str) -> bool {
     std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(bin).is_file())
 }
 
@@ -38,7 +39,7 @@ fn backup(path: &Path) -> std::io::Result<()> {
 
 /// A missing or empty file reads as `{}`. A file we cannot read or parse (comments, trailing
 /// commas, a half-written file) is an error: State never rewrites what it could not read.
-fn read_json(path: &Path) -> Result<Value, String> {
+pub fn read_json(path: &Path) -> Result<Value, String> {
     let left = |why: &str| format!("{} {why}, left it alone", path.display());
     let text = match std::fs::read_to_string(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
@@ -56,7 +57,7 @@ fn read_json(path: &Path) -> Result<Value, String> {
 }
 
 /// Only what changed is written anew: the rest of the file keeps its order and formatting.
-fn write_json(path: &Path, v: &Value, plan: &Plan) -> Result<(), String> {
+pub fn write_json(path: &Path, v: &Value, plan: &Plan) -> Result<(), String> {
     if plan.dry {
         return Ok(());
     }
@@ -102,8 +103,9 @@ fn without_ours(groups: &Value) -> Vec<Value> {
     out
 }
 
-/// Antigravity: `~/.gemini/config/hooks.json` maps hook names to definitions; ours is "state".
-fn merge_antigravity_hooks(path: &Path, plan: &Plan) -> Result<bool, String> {
+/// Antigravity: `~/.gemini/config/hooks.json`, or a repository's `.agents/hooks.json`, maps hook
+/// names to definitions; ours is "state".
+pub fn merge_antigravity_hooks(path: &Path, plan: &Plan) -> Result<bool, String> {
     let mut cfg = read_json(path)?;
     let cmd = hook_cmd("antigravity");
     let handler = json!({"type": "command", "command": cmd, "timeout": 5});
@@ -274,6 +276,8 @@ pub struct Wired {
     pub todo: Vec<&'static str>,
     /// what did not work, or is left to the person
     pub notes: Vec<String>,
+    /// where the program keeps whether its agents may call State's tools
+    pub grant: Option<Grant>,
 }
 
 impl Wired {
@@ -289,6 +293,17 @@ impl Wired {
             }
         }
         true
+    }
+
+    /// May its agents call State's tools: for `state up` to ask. Taken out again with the rest.
+    fn granted(&mut self, plan: &Plan, grant: Option<Grant>) {
+        if !plan.add {
+            if let Some(g) = &grant {
+                self.part(plan, "permission", grants::take_back(&g.file, plan));
+            }
+        } else if self.what.contains(&"MCP") || self.todo.contains(&"MCP") {
+            self.grant = grant;
+        }
     }
 
     /// The agent gets State's news and can be held: its hooks are in place.
@@ -448,6 +463,7 @@ pub fn agents(plan: &Plan) -> Vec<Wired> {
                 w.cli_mcp(plan, &f, "claude", server, mode, Server::in_claude(&user, server, mode));
             }
         }
+        w.granted(plan, Some(Grant::claude(&f.at)));
         f.remember(plan);
         out.push(w);
     }
@@ -484,6 +500,7 @@ pub fn agents(plan: &Plan) -> Vec<Wired> {
         let mut w = Wired { name: "Antigravity", ..Default::default() };
         w.part(plan, "hooks", merge_antigravity_hooks(&h.join(".gemini/config/hooks.json"), plan));
         w.part(plan, "MCP", merge_mcp(&h.join(".gemini/config/mcp_config.json"), &["mcp", "antigravity"], plan));
+        w.granted(plan, Grant::antigravity(&h));
         out.push(w);
     }
     out

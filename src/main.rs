@@ -73,6 +73,7 @@ mod fallback;
 mod families;
 mod feed;
 mod git;
+mod grants;
 mod goals;
 mod groundwork;
 mod handover;
