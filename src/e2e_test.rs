@@ -576,6 +576,94 @@ fn antigravity_and_grok_build_hooks_speak_their_own_formats() {
     assert_eq!(foreign(e, "grok", json!({"hook_event_name": "beforeShellExecution", "conversation_id": "gb-1"})), json!({"permission": "allow"}));
 }
 
+/// A whole session of each agent that calls its events or tools by other names than Claude Code:
+/// what it does is recorded, a frozen file is refused, and news comes where the agent reads it.
+#[test]
+fn gemini_and_copilot_hooks_speak_their_own_formats() {
+    let f = fixture("foreign-2");
+    let e = &f.engine;
+    crate::rpc::call(e, "lock.freeze", &json!({"by": "human", "resources": ["server/auth.ts"], "reason": "under review"})).unwrap();
+    let say = |kind: &str, event: &str, more: serde_json::Value| {
+        let mut v = json!({"hook_event_name": event, "session_id": format!("{kind}-1"), "cwd": f.a});
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        crate::hooks::handle(e, kind, v.to_string().as_bytes())
+    };
+    let json = |text: String| serde_json::from_str::<serde_json::Value>(&text).unwrap_or_else(|_| panic!("no JSON: {text:?}"));
+    let agent = |kind: &str| crate::sessions::agent_id(kind, &format!("{kind}-1"));
+    let tell = |kind: &str, text: &str| drop(crate::rpc::call(e, "note.send", &json!({"by": "human", "to": agent(kind), "text": text})).unwrap());
+    let new = format!("{}/server/extra.ts", f.a);
+
+    // Gemini CLI
+    let start = json(say("gemini", "SessionStart", json!({"source": "startup"})));
+    assert!(start["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("under review"), "{start}");
+    say("gemini", "BeforeAgent", json!({"prompt": "Build the login form"}));
+    assert_eq!(e.read(|s| s.agents[&agent("gemini")].intention.as_ref().map(|i| i.text.clone())).as_deref(), Some("Build the login form"));
+    let no = json(say("gemini", "BeforeTool", json!({"tool_name": "replace", "tool_input": {"file_path": format!("{}/server/auth.ts", f.a)}})));
+    assert!(no["decision"] == "deny" && no["reason"].as_str().unwrap().contains("frozen"), "{no}");
+    // what would be lost waits for the next answer the model reads
+    tell("gemini", "Use the new tenant field.");
+    assert_eq!(say("gemini", "BeforeTool", json!({"tool_name": "write_file", "tool_input": {"file_path": new}})), "");
+    std::fs::write(&new, "export const x = 1;\n").unwrap();
+    let wrote = json(say("gemini", "AfterTool", json!({"tool_name": "write_file", "tool_input": {"file_path": new}, "tool_response": {"llmContent": "ok", "returnDisplay": "ok"}})));
+    assert_eq!(wrote["hookSpecificOutput"]["hookEventName"], "AfterTool");
+    assert!(wrote["hookSpecificOutput"]["additionalContext"].as_str().unwrap().contains("tenant field"), "{wrote}");
+    assert!(e.read(|s| s.touches.keys().any(|r| r.ends_with("server/extra.ts"))));
+    say("gemini", "AfterAgent", json!({"prompt": "", "prompt_response": "done"}));
+    assert_eq!(e.read(|s| s.agents[&agent("gemini")].status.clone()), "idle");
+    assert_eq!(say("gemini", "BeforeModel", json!({})), "");
+    say("gemini", "SessionEnd", json!({"reason": "exit"}));
+    assert_eq!(e.read(|s| s.agents[&agent("gemini")].status.clone()), "ended");
+
+    // Copilot CLI
+    let start = json(say("copilot", "SessionStart", json!({"source": "new"})));
+    assert!(start["additionalContext"].as_str().unwrap().contains("under review"), "{start}");
+    tell("copilot", "Use the old tenant field.");
+    assert_eq!(say("copilot", "UserPromptSubmit", json!({"prompt": "Write the docs"})), "", "nothing reads that answer");
+    let patch = format!("*** Begin Patch\n*** Update File: {}/server/auth.ts\n@@\n-a\n+b\n*** End Patch", f.a);
+    let no = json(say("copilot", "PreToolUse", json!({"tool_name": "Edit", "tool_input": patch})));
+    assert!(no["permissionDecision"] == "deny" && no["permissionDecisionReason"].as_str().unwrap().contains("frozen"), "{no}");
+    let ran = json(say("copilot", "PostToolUse", json!({"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_result": {"result_type": "success", "text_result_for_llm": "a.ts\n<exited with exit code 0>"}})));
+    assert!(ran["additionalContext"].as_str().unwrap().contains("old tenant field"), "{ran}");
+    // its subagent is an agent of its own, of the same party
+    say("copilot", "PreToolUse", json!({"agent_id": "sub-1", "agent_type": "explore", "tool_name": "Read", "tool_input": {"file_path": new}}));
+    say("copilot", "SubagentStop", json!({"agent_id": "sub-1", "agent_type": "explore"}));
+    let sub = e.read(|s| s.agents.values().find(|a| a.kind == "copilot" && a.is_subagent()).cloned()).expect("an agent of its own");
+    assert_eq!((sub.family(), sub.status.as_str()), ("copilot-1", "ended"));
+    say("copilot", "Stop", json!({}));
+    assert_eq!(e.read(|s| s.agents[&agent("copilot")].status.clone()), "idle");
+}
+
+/// A test that fails is known as such, in whatever words the agent says how a command ended.
+#[test]
+fn how_a_command_ended_is_known_from_every_agent() {
+    let f = fixture("foreign-3");
+    let e = &f.engine;
+    let ran = |kind: &str, tool: &str, failed: bool| {
+        let command = json!({"command": "cargo test"});
+        let base = json!({"session_id": format!("{kind}-1"), "cwd": f.a, "tool_name": tool, "tool_input": command, "tool_use_id": format!("{kind}{failed}")});
+        let out = "test tests::login ... FAILED";
+        let more = match (kind, failed) {
+            ("gemini", true) => json!({"hook_event_name": "AfterTool", "tool_response": {"llmContent": format!("Output: {out}\nExit Code: 101\nProcess Group PGID: 7")}}),
+            ("gemini", false) => json!({"hook_event_name": "AfterTool", "tool_response": {"llmContent": "Output: ok\nProcess Group PGID: 7"}}),
+            ("copilot", true) => json!({"hook_event_name": "PostToolUse", "tool_result": {"result_type": "success", "text_result_for_llm": format!("{out}\n<exited with exit code 101>")}}),
+            ("copilot", false) => json!({"hook_event_name": "PostToolUse", "tool_result": {"result_type": "success", "text_result_for_llm": "ok\n<exited with exit code 0>"}}),
+            ("pi", true) => json!({"hook_event_name": "PostToolUseFailure", "error": format!("{out}\n\nCommand exited with code 101")}),
+            (_, true) => json!({"hook_event_name": "PostToolUse", "tool_response": {"output": out, "exit_code": 101}}),
+            (_, false) => json!({"hook_event_name": "PostToolUse", "tool_response": {"output": "ok", "exit_code": 0}}),
+        };
+        let mut v = base;
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        crate::hooks::handle(e, kind, v.to_string().as_bytes());
+        let me = crate::sessions::agent_id(kind, &format!("{kind}-1"));
+        let live = e.live.lock().unwrap();
+        live.checks.values().flatten().filter(|o| o.agent == me).last().map(|o| o.ok)
+    };
+    for (kind, tool) in [("gemini", "run_shell_command"), ("copilot", "Bash"), ("opencode", "bash"), ("pi", "bash"), ("hermes", "terminal")] {
+        assert_eq!(ran(kind, tool, true), Some(false), "{kind}: the failure is not seen");
+        assert_eq!(ran(kind, tool, false), Some(true), "{kind}: the success is not seen");
+    }
+}
+
 /// A subagent of Antigravity is a conversation of its own that names the one it works for.
 #[test]
 fn an_antigravity_subagent_belongs_to_its_lead() {

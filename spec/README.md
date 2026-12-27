@@ -75,5 +75,5 @@ Out of scope for 0.1:
 - Waking agents (`agent.wake` starts local processes; only its access rule is specified).
 - Storage formats (SQLite, Postgres, snapshot files) and edge replication internals beyond the
   push request.
-- The Antigravity and Grok Build hook dialects, which State translates into the native format.
+- The hook dialects of Antigravity, Grok Build, Gemini CLI, Copilot CLI, OpenCode, Pi and Hermes, which State translates into the native format.
 - Semantic analysis of transcripts at the end of a turn.

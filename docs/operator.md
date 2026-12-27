@@ -61,7 +61,7 @@ How it reaches the assistant depends on what the harness offers:
 | Harness | While it works | When you write | While everyone is idle |
 |---|---|---|---|
 | Claude Code (CLI and desktop) | after its tool calls (hooks) | with your message (hooks) | channels (`STATE_CHANNEL=1`, see [Agents](agents.md#channels)), or `state watch --until` as a background command |
-| Codex, Antigravity, Grok Build | after its tool calls (hooks) | with your message, where the harness passes hook context on a prompt | — |
+| Codex, Antigravity, Grok Build, Gemini CLI, Copilot CLI, OpenCode, Pi, Hermes | after its tool calls (hooks) | with your message, where the harness passes hook context on a prompt | — |
 | Any other MCP client | in the replies to its `state_*` calls | in the replies to its `state_*` calls | it can loop on `state_watch` |
 
 A session that never looks over the agents is a worker like any other and gets none of this, even when it reads through the operator server (`state up` gives every session both).

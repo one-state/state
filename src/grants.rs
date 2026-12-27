@@ -1,6 +1,6 @@
-//! Whether an agent program lets its agents call State's own tools. Claude Code and Antigravity ask
-//! the person before every call of an MCP tool, and refuse it where nobody can answer (`claude -p`,
-//! `agy -p`): the agents then get State's news and can say nothing back. `state up` asks once, in a
+//! Whether an agent program lets its agents call State's own tools. Claude Code, Antigravity and
+//! Gemini CLI ask the person before every call of an MCP tool, and refuse it where nobody can answer
+//! (`claude -p`, `agy -p`, `gemini -p`): the agents then get State's news and can say nothing back. `state up` asks once, in a
 //! terminal, and puts the answer into the program's own settings; `state down --unwire` takes it out.
 //!
 //! Only a person says yes: a script, or an agent's shell, is told what is missing and changes nothing.
@@ -27,6 +27,8 @@ pub struct Grant {
     every_server: &'static str,
     /// a setting with which it asks about nothing
     never_asks: (&'static str, &'static str),
+    /// it has no such rules: the server's own entry says whether its tools are trusted
+    on_the_server: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -39,16 +41,23 @@ enum Standing {
 
 impl Grant {
     pub fn claude(folder: &Path) -> Grant {
-        Grant { who: "Claude Code", headless: "claude -p", file: folder.join("settings.json"), rule: "mcp__state__*", also: &["mcp__state"], every_server: "mcp__*", never_asks: ("/permissions/defaultMode", "bypassPermissions") }
+        Grant { who: "Claude Code", headless: "claude -p", file: folder.join("settings.json"), rule: "mcp__state__*", also: &["mcp__state"], every_server: "mcp__*", never_asks: ("/permissions/defaultMode", "bypassPermissions"), on_the_server: false }
     }
 
     /// The CLI's: the app keeps its own in Settings > Permissions, where only a person gets.
     pub fn antigravity(home: &Path) -> Option<Grant> {
         let folder = home.join(".gemini/antigravity-cli");
-        (folder.exists() || on_path("agy")).then(|| Grant { who: "Antigravity's CLI", headless: "agy -p", file: folder.join("settings.json"), rule: "mcp(state/*)", also: &["mcp(*)"], every_server: "mcp(*)", never_asks: ("/toolPermission", "always-proceed") })
+        (folder.exists() || on_path("agy")).then(|| Grant { who: "Antigravity's CLI", headless: "agy -p", file: folder.join("settings.json"), rule: "mcp(state/*)", also: &["mcp(*)"], every_server: "mcp(*)", never_asks: ("/toolPermission", "always-proceed"), on_the_server: false })
+    }
+
+    pub fn gemini(file: PathBuf) -> Grant {
+        Grant { who: "Gemini CLI", headless: "gemini -p", file, rule: "trust", also: &[], every_server: "", never_asks: ("", ""), on_the_server: true }
     }
 
     fn standing(&self, settings: &Value) -> Standing {
+        if self.on_the_server {
+            return if settings["mcpServers"]["state"]["trust"] == true { Standing::Allowed } else { Standing::Asks };
+        }
         let rules = |list: &str| settings["permissions"][list].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(str::trim).collect::<Vec<_>>();
         let ours = |r: &&str| *r == self.rule || self.also.contains(r);
         let bars = |r: &&str| ours(r) || *r == self.every_server || *r == EVERYTHING;
@@ -70,9 +79,13 @@ impl Grant {
         self.file.strip_prefix(&home).ok().filter(|_| !home.is_empty()).map(|p| format!("~/{}", p.display())).unwrap_or(self.file.display().to_string())
     }
 
+    fn as_written(&self) -> String {
+        if self.on_the_server { "\"trust\": true in mcpServers.state".into() } else { format!("\"{}\" in permissions.allow", self.rule) }
+    }
+
     /// What a person should know of it, if State's tools are not simply allowed.
     pub fn note(&self) -> Option<String> {
-        let (by_hand, at) = (format!("\"{}\" in permissions.allow", self.rule), self.at());
+        let (by_hand, at) = (self.as_written(), self.at());
         match self.now() {
             Ok(Standing::Allowed) => None,
             Ok(Standing::Asks) => Some(format!("asks you before every call of State's tools, and refuses them where nobody can answer ({}). To allow them: `state up` in a terminal, or {by_hand} of {at}", self.headless)),
@@ -95,7 +108,7 @@ impl Grant {
                 let others = if rules.iter().any(|(_, r)| r == self.every_server) { " That is about every MCP server: the others then follow the rest of your rules." } else { "" };
                 (format!("{} holds State's tools back: {} in {at}.\nTake that out and allow State's tools?{others} [y/N] ", self.who, named(rules)), false)
             }
-            _ => (format!("{} asks you before every call of State's tools, and refuses them where nobody can answer ({}).\nAllow State's tools from now on? (\"{}\" in {at}) [Y/n] ", self.who, self.headless, self.rule), true),
+            _ => (format!("{} asks you before every call of State's tools, and refuses them where nobody can answer ({}).\nAllow State's tools from now on? ({} in {at}) [Y/n] ", self.who, self.headless, if self.on_the_server { self.as_written() } else { format!("\"{}\"", self.rule) }), true),
         };
         let _ = write!(out, "\n{question}");
         let _ = out.flush();
@@ -118,6 +131,11 @@ impl Grant {
 
     fn allow(&self) -> Result<(), String> {
         let mut settings = read_json(&self.file)?;
+        if self.on_the_server {
+            // (it goes with the server's entry when State is taken out)
+            settings["mcpServers"]["state"]["trust"] = json!(true);
+            return write_json(&self.file, &settings, &Plan { add: true, dry: false, operator: false });
+        }
         let was = settings["permissions"].clone();
         let odd = || format!("{} has permissions in a form State does not know, left it alone", self.at());
         if !(was.is_null() || was.is_object()) || ["allow", "ask", "deny"].iter().any(|l| !(was[l].is_null() || was[l].is_array())) {

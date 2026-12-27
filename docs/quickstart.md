@@ -17,8 +17,8 @@ It does everything in one go and prints what it did:
 - starts the daemon in the background (a login service: launchd on macOS, systemd on Linux) on
   `http://127.0.0.1:7777`, with data in `~/.state`;
 - finds the agents on this machine and wires them **globally**, for every repository and worktree:
-  Claude Code, Codex, Antigravity and Grok Build (the editor previously called Cursor) get hooks and the MCP server
-  `state`; your own Claude Code and Codex also get `state-operator`;
+  Claude Code, Codex, Antigravity, Grok Build (the editor previously called Cursor), Gemini CLI,
+  Copilot CLI, OpenCode, Pi and Hermes get hooks (or a small plugin) and the MCP server `state`; your own Claude Code and Codex also get `state-operator`;
 - asks you once whether these agents may call State's tools without asking you each time;
 - scans the repository (all its worktrees) and shows a few links it already understands, such as
   `web/src/LoginForm.tsx → /api/auth/login → server/auth.ts`.

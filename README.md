@@ -56,8 +56,8 @@ macOS (Apple Silicon and Intel) and Linux (x86_64 and arm64). Or build from sour
 state up
 ```
 
-It starts State in the background (and at login), wires Claude Code, Codex, Antigravity and Grok
-Build (the editor previously called Cursor) with hooks + MCP for every repository at once, scans the repository and shows what it
+It starts State in the background (and at login), wires Claude Code, Codex, Antigravity, Grok
+Build (the editor previously called Cursor), Gemini CLI, Copilot CLI, OpenCode, Pi and Hermes with hooks + MCP for every repository at once, scans the repository and shows what it
 already sees. It only adds its own entries to agent configs and keeps a backup of each file it
 changes; `state down --unwire` removes them. Dashboard: `state open` (signs your browser in as you, at `http://127.0.0.1:7777`).
 

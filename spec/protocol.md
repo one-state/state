@@ -23,7 +23,7 @@ numbers or times are unsigned or signed 64-bit integers.
   per machine (the *local profile*); `state serve --cloud` is a server with many workspaces,
   reached under `/w/<ws>/` with tokens (the *cloud profile*).
 - An **agent** is one session of an AI coding tool (Claude Code, Codex, Grok Build, Antigravity,
-  any MCP client) or a subagent inside one. Agents reach the server through **hooks** (the tool
+  Gemini CLI, Copilot CLI, OpenCode, Pi, Hermes, any MCP client) or a subagent inside one. Agents reach the server through **hooks** (the tool
   calls a command on each step), through **MCP** (the agent calls tools), or through the RPC
   endpoint directly.
 - An **operator** is the human who runs the agents, or a supervisor agent acting for them.
@@ -118,7 +118,8 @@ prefix followed by the `seq` in base 36 (digits `0-9a-z`, no leading zeros).
 ### 3.1 Agents
 
 An agent is identified by an **agent id**, a string. An agent record (see `agent_seen`) has a
-`kind` (the tool: `claude`, `codex`, `grok`, `antigravity`, or any MCP client's name), a
+`kind` (the tool: `claude`, `codex`, `grok`, `antigravity`, `gemini`, `copilot`, `opencode`, `pi`,
+`hermes`, or any MCP client's name), a
 `session`, a working directory `cwd`, and optionally a `repo`, a `worktree` and a `branch`.
 
 - **[ID-2]** An agent known through hooks has the id `<k>-<h>`, where `<k>` is its kind with every

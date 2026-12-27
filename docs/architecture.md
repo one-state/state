@@ -67,7 +67,8 @@ Compaction by level (raw → normalized → significant → knowledge → state)
 | `memory.rs` | notes in the style of the Diane core: dedup, BM25, priorities (importance, confirmations, freshness, status) |
 | `hooks.rs` | what happens at each step of a session: start, prompt, before a tool call (locks and pauses are enforced here, for the edit tools and for the files a shell command visibly writes), after it, end |
 | `sessions.rs` | which agent a session or a subagent is, and that it is alive: its steps keep its locks and its task |
-| `dialects.rs` | Antigravity's and Grok Build's hooks, translated to and from the JSON that Claude Code and Codex speak |
+| `dialects.rs` | the hooks of Antigravity, Grok Build, Gemini CLI and Copilot CLI, translated to and from the JSON that Claude Code and Codex speak, and the tools of every agent under the names Claude Code has for them |
+| `plugins.rs`, `plugins/` | State's own plugins for the agents that load code instead of calling hooks: OpenCode, Pi, Hermes |
 | `shell.rs` | what a shell line does, as far as it can be seen without running it: its commands, the files they read and write |
 | `goals.rs` | a session's goal and the files of the project it names (not those that only a command in it names), from its prompt, and its plan, from its own task list |
 | `delivery.rs`, `briefing.rs` | which news goes out with a step or a commit and which waits for the digest; what a session hears when it starts |
@@ -208,7 +209,7 @@ enters an agent's context, because with many agents most news is about someone e
   has heard of nobody on any of them. `[fyi]` that was held stays held. The commit is neither
   refused nor delayed. A model reads what a hook adds together with the tool's result, so what comes
   up only at the commit is read right after it; the run of the tests before is the chance to read it
-  in time. Antigravity and Grok Build show nothing at all before a call: there it goes with the
+  in time. Agents other than Claude Code and Codex show nothing at all before a call: there it goes with the
   answer to the commit. An Antigravity that does not send the output of a command (before app 2.38,
   CLI 1.5.22) shows nothing then either: at its next model call it hears what is `[act]`, and the
   rest with the digest.

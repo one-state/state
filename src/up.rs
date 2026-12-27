@@ -84,7 +84,7 @@ fn line(k: &str, v: &str) {
 
 fn say_wired(wired: &[Wired], todo: &str) {
     if wired.is_empty() {
-        line("agents", "none found (Claude Code, Codex, Grok Build, Antigravity)");
+        line("agents", "none found (Claude Code, Codex, Grok Build, Antigravity, Gemini CLI, Copilot CLI, OpenCode, Pi, Hermes)");
     }
     for (i, w) in wired.iter().enumerate() {
         let mut said = if w.what.is_empty() { vec![] } else { vec![w.what.join(" + ")] };

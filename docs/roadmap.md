@@ -51,8 +51,7 @@ dependency map to the most important parts, a scanner built on `notify` (FSEvent
    Deletion is currently accounted for, but rename is not.
 7. **Pull requests:** what is open on GitHub, its checks, and merges as events, so news follows
    a change from branch to `main`.
-8. **Gemini CLI hooks**, so pause and freeze are enforced there too.
-9. **Volume:** retention and compression (zstd) for `traces.db`, splitting the log into epochs,
+8. **Volume:** retention and compression (zstd) for `traces.db`, splitting the log into epochs,
    incremental snapshots.
 
 ## Known limitations
