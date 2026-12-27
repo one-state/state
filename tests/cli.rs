@@ -114,6 +114,7 @@ fn install_keeps_what_a_repository_has() {
     h.write("shop/.claude/settings.json", settings);
     h.write("shop/.codex/hooks.json", r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo done"}]}]}}"#);
     h.write("shop/.mcp.json", r#"{"mcpServers": {"db": {"command": "db"}, "state": {"command": "/old/state", "env": {"STATE_CHANNEL": "1"}}}}"#);
+    h.write("shop/.agents/hooks.json", r#"{"lint": {"Stop": []}}"#);
     let (rc, out, err) = h.run(&["install", "shop"]);
     assert_eq!(rc, 0, "{out}{err}");
     let c = h.json("shop/.claude/settings.json");
@@ -134,6 +135,14 @@ fn install_keeps_what_a_repository_has() {
     assert_eq!(h.json("shop/.mcp.json")["mcpServers"]["db"]["command"], "db");
     let ours = &h.json("shop/.mcp.json")["mcpServers"]["state"];
     assert!(ours["args"] == json!(["mcp", "claude"]) && ours["command"] != "/old/state" && ours["env"] == json!({"STATE_CHANNEL": "1"}), "{ours}");
+    // Antigravity reads a repository's own .agents
+    let g = h.json("shop/.agents/hooks.json");
+    assert_eq!(g["lint"], json!({"Stop": []}));
+    assert!(["SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"].iter().all(|e| g["state"][e].to_string().contains("antigravity")), "{g:#}");
+    let ours = &h.json("shop/.agents/mcp_config.json")["mcpServers"]["state"];
+    assert_eq!(ours["args"], json!(["mcp", "antigravity"]));
+    // its tools are the person's to allow, and that is not in the repository
+    assert!(out.contains("mcp(state/*)") && out.contains("mcp__state__*"), "{out}");
     // a second time changes nothing
     let before = files(&h.dir.join("shop"));
     assert_eq!(h.run(&["install", "shop"]).0, 0);
@@ -143,18 +152,92 @@ fn install_keeps_what_a_repository_has() {
 #[test]
 fn install_leaves_what_it_cannot_read_and_says_so() {
     let h = Home::new("install-odd");
-    let odd = [(".claude/settings.json", "{\n  // mine\n  \"permissions\": {\"deny\": [\"Read(.env)\"]},\n}\n"), (".mcp.json", "{\"mcpServers\": {\"db\": {}},}"), (".codex/hooks.json", "{\"hooks\": [1]}")];
+    let odd = [(".claude/settings.json", "{\n  // mine\n  \"permissions\": {\"deny\": [\"Read(.env)\"]},\n}\n"), (".mcp.json", "{\"mcpServers\": {\"db\": {}},}"), (".codex/hooks.json", "{\"hooks\": [1]}"), (".agents/hooks.json", "{ // mine\n}"), (".agents/mcp_config.json", "{,}")];
     for (f, text) in odd {
         h.write(&format!("shop/{f}"), text);
     }
     let (rc, out, _) = h.run(&["install", "shop"]);
     assert_eq!(rc, 1, "{out}");
-    assert_eq!(out.matches("NOT WIRED").count(), 3, "{out}");
+    assert_eq!(out.matches("NOT WIRED").count(), 5, "{out}");
     for (f, text) in odd {
         assert_eq!(h.read(&format!("shop/{f}")), text);
     }
     let (rc, _, err) = h.run(&["install", "nowhere"]);
     assert!(rc == 1 && err.contains("no such folder") && !h.dir.join("nowhere").exists(), "{err}");
+}
+
+/// The command in a terminal of its own, with these keys typed.
+fn typed(h: &Home, args: &[&str], keys: &str, env: &[(&str, &str)]) -> String {
+    use std::io::Write;
+    let state = env!("CARGO_BIN_EXE_state");
+    let mut c = h.cmd(&[]);
+    let mut script = Command::new("/usr/bin/script");
+    if cfg!(target_os = "macos") {
+        script.args(["-q", "/dev/null", state]).args(args);
+    } else {
+        script.args(["-qec", &format!("'{state}' {}", args.join(" ")), "/dev/null"]);
+    }
+    script.current_dir(&h.dir).env_clear().envs(c.stdin(std::process::Stdio::null()).get_envs().filter_map(|(k, v)| Some((k, v?)))).envs(env.iter().copied());
+    let mut p = script.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    // (held open: a terminal that closes would answer before the keys do)
+    let mut keyboard = p.stdin.take().unwrap();
+    keyboard.write_all(keys.as_bytes()).unwrap();
+    let (_, out, err) = said(p.wait_with_output().unwrap());
+    drop(keyboard);
+    out + &err
+}
+
+const CLAUDE: &str = ".claude/settings.json";
+const AGY: &str = ".gemini/antigravity-cli/settings.json";
+const ALLOW: &str = "Allow State's tools from now on?";
+const TAKE_OUT: &str = "Take that out and allow State's tools?";
+
+#[test]
+fn a_person_allows_states_tools_and_unwire_takes_that_back() {
+    let h = Home::new("allow");
+    let theirs = [(CLAUDE, "{\n\t\"permissions\": {\"allow\": [\"Bash(ls:*)\"]}\n}\n"), (AGY, "{\n  \"model\": \"x\",\n  \"permissions\": {\"deny\": [\"command(rm)\", \"mcp(*)\"]}\n}\n")];
+    theirs.iter().for_each(|(f, t)| h.write(f, t));
+    // a script asks nobody and changes nothing, but says what is missing
+    let (rc, out, _) = h.run(&["up", "--no-service"]);
+    assert!(rc == 0 && out.contains("\"mcp__state__*\" in permissions.allow") && out.contains("\"mcp(*)\" in permissions.deny") && !out.contains("[y/N]"), "{out}");
+    assert!(!h.read(CLAUDE).contains("mcp__state__*") && h.read(AGY) == theirs[1].1);
+    // nor does an agent's shell, terminal or not
+    let out = typed(&h, &["up", "--no-service"], "y\ny\n", &[("CLAUDECODE", "1")]);
+    assert!(out.contains("State is up.") && !out.contains(ALLOW) && h.read(AGY) == theirs[1].1, "{out}");
+    // Enter allows; a rule that refuses goes only on a clear yes
+    let out = typed(&h, &["up", "--no-service"], "\ny\n", &[]);
+    assert!(out.contains(ALLOW) && out.contains(TAKE_OUT) && out.contains("every MCP server"), "{out}");
+    assert_eq!(h.json(CLAUDE)["permissions"], json!({"allow": ["Bash(ls:*)", "mcp__state__*"]}));
+    assert_eq!(h.json(AGY)["permissions"], json!({"deny": ["command(rm)"], "allow": ["mcp(state/*)"]}));
+    // nothing is left to ask or to say
+    let out = typed(&h, &["up", "--no-service"], "n\nn\n", &[]) + &h.run(&["status"]).1;
+    assert!(!out.contains(ALLOW) && !out.contains(TAKE_OUT) && !out.contains("permissions.allow"), "{out}");
+    let (_, out, _) = h.run(&["down", "--unwire"]);
+    assert!(out.contains("permission"), "{out}");
+    for (f, t) in theirs {
+        assert_eq!(h.read(f), t, "{f}");
+    }
+    assert!(!h.dir.join(".state/agent-permissions.json").exists());
+}
+
+#[test]
+fn a_no_is_asked_for_once_and_a_ban_stays_by_default() {
+    let h = Home::new("no");
+    let ban = "{\"permissions\": {\"deny\": [\"mcp(*)\"]}}\n";
+    h.write(AGY, ban);
+    let out = typed(&h, &["up", "--no-service"], "n\n\n", &[]);
+    assert!(out.contains(ALLOW) && out.contains(TAKE_OUT), "{out}");
+    assert!(h.read(AGY) == ban && !h.read(CLAUDE).contains("permissions"), "{}", h.read(CLAUDE));
+    let out = typed(&h, &["up", "--no-service"], "y\ny\n", &[]);
+    assert!(!out.contains(ALLOW) && !out.contains(TAKE_OUT) && h.read(AGY) == ban, "{out}");
+    let (_, out, _) = h.run(&["status"]);
+    assert!(out.contains("asks you before every call") && out.contains("held back by \"mcp(*)\" in permissions.deny"), "{out}");
+    // what the person changed since is theirs: only State's own rule goes
+    let h = Home::new("changed-since");
+    typed(&h, &["up", "--no-service"], "y\ny\n", &[]);
+    h.write(AGY, "{\"permissions\": {\"allow\": [\"mcp(state/*)\", \"mcp(db/*)\"]}}\n");
+    h.run(&["down", "--unwire"]);
+    assert_eq!(h.json(AGY), json!({"permissions": {"allow": ["mcp(db/*)"]}}));
 }
 
 #[test]

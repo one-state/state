@@ -24,7 +24,7 @@ const COMMANDS: &[Command] = &[
     c("login", "login [URL] [--all]", "Connect this machine to a workspace server, confirmed in the browser.", &["--all"], Some(1)),
     c("join", "join LINK [--all]", "Connect with a workspace link (https://…/w/team#token=…).", &["--all"], Some(1)),
     c("logout", "logout [URL]", "Forget one workspace, or all of them.", &[], Some(1)),
-    c("install", "install [REPO]", "Wire one repository (default: this folder) in its own .claude, .mcp.json and .codex files.\n`state up` wires every repository at once.", &[], Some(1)),
+    c("install", "install [REPO]", "Wire one repository (default: this folder) in its own .claude, .mcp.json, .codex and .agents (Antigravity) files.\n`state up` wires every repository at once.", &[], Some(1)),
     c("mcp", "mcp KIND", "The MCP server over stdio, for an agent (claude, codex, …), an operator or a supervisor.", &[], None),
     c("hook", "hook KIND", "The hook command: reads an agent's hook payload on stdin.", &[], None),
     c("value", "value [DAYS]", "What State caught in the last DAYS (7) and what it cost the agents.", &[], Some(1)),

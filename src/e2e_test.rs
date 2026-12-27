@@ -576,6 +576,51 @@ fn antigravity_and_grok_build_hooks_speak_their_own_formats() {
     assert_eq!(foreign(e, "grok", json!({"hook_event_name": "beforeShellExecution", "conversation_id": "gb-1"})), json!({"permission": "allow"}));
 }
 
+/// A subagent of Antigravity is a conversation of its own that names the one it works for.
+#[test]
+fn an_antigravity_subagent_belongs_to_its_lead() {
+    let f = fixture("ag-sub");
+    let e = &f.engine;
+    let auth = format!("{}/server/auth.ts", f.a);
+    let ag = |event: &str, own: &str, root: &str, more: serde_json::Value| {
+        let mut v = json!({"hookEventName": event, "conversationId": own, "rootConversationId": root, "cwd": f.a, "workspacePaths": [f.a]});
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        foreign(e, "antigravity", v)
+    };
+    let migration = json!({"toolCall": {"id": "m1", "name": "write_file", "args": {"Path": format!("{}/server/migrations/0002_tenant.sql", f.a)}}});
+    let edit = |id: &str| json!({"toolCall": {"id": id, "name": "edit_file", "args": {"Path": auth}}, "result": "ok"});
+    ag("SessionStart", "lead", "lead", json!({}));
+    ag("PreInvocation", "lead", "lead", json!({"invocationNum": 0, "lastUserInput": "Refactor the auth module"}));
+    let lead = crate::sessions::agent_id("antigravity", "lead");
+    crate::rpc::call(e, "claim.acquire", &json!({"agent": lead, "resources": ["server/migrations/0002_tenant.sql"], "reason": "mine"})).unwrap();
+    crate::rpc::call(e, "decision.record", &json!({"by": "human", "title": "Tenants are called orgs", "rationale": "billing"})).unwrap();
+    // it starts with what is decided, and its lead's words are no human's
+    let start = ag("SessionStart", "sub-1", "lead", json!({}));
+    assert!(start["injectSteps"][0]["systemMessage"]["systemMessage"].as_str().unwrap_or("").contains("called orgs"), "{start}");
+    ag("PreInvocation", "sub-1", "lead", json!({"invocationNum": 0, "lastUserInput": "Read all the files of the auth module"}));
+    let sub = e.read(|s| s.agents.values().find(|a| a.is_subagent()).cloned()).expect("an agent of its own");
+    assert!(sub.family() == "lead" && sub.id != lead && sub.intention.is_none(), "{} {:?}", sub.session, sub.intention);
+    assert_eq!(e.read(|s| s.agents.values().filter(|a| a.kind == "antigravity").count()), 2);
+    // its lead's lock is its own, and their edits are one party's
+    assert_eq!(ag("PreToolUse", "sub-1", "lead", migration.clone())["decision"], "allow");
+    std::fs::write(&auth, "export interface LoginRequest { email: string; }\n").unwrap();
+    ag("PostToolUse", "lead", "lead", edit("t2"));
+    ag("PostToolUse", "sub-1", "lead", edit("t1"));
+    assert_eq!(e.read(|s| s.conflicts.values().filter(|c| c.kind == "overlap" && c.status == "open").count()), 0);
+    // another conversation is a stranger still
+    assert_eq!(ag("PreToolUse", "other", "other", migration)["decision"], "deny");
+    // one that waits for a command goes on; one that is done is over, and its lead works on
+    let status = |id: &str| e.read(|s| s.agents[id].status.clone());
+    ag("Stop", "sub-1", "lead", json!({"fullyIdle": false}));
+    assert_eq!(status(&sub.id), "idle");
+    ag("Stop", "sub-1", "lead", json!({"fullyIdle": true}));
+    assert_eq!((status(&sub.id).as_str(), status(&lead).as_str()), ("ended", "active"));
+    // a version that does not name the root: a session of its own, as before
+    assert_eq!(crate::dialects::session_of("antigravity", br#"{"conversationId": "x"}"#).as_deref(), Some("x"));
+    assert_eq!(crate::dialects::session_of("antigravity", br#"{"conversationId": "x", "rootConversationId": "r"}"#).as_deref(), Some("r"));
+    assert_eq!(crate::dialects::session_of("antigravity", br#"{"conversationId": "x", "rootConversationId": "/r"}"#), None);
+}
+
 #[test]
 fn goals_never_come_from_harness_messages() {
     use crate::goals::prompt_goal;

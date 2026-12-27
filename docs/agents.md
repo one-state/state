@@ -26,6 +26,21 @@ When the Claude Code process of a session is gone (killed, a closed terminal), S
 
 Subagents are agents of their own, with their own plan, tasks and messages. They end when they finish or with their session. A lock belongs to the whole session; a task a subagent leaves unfinished goes to the session that started it. Subagents working in one folder with their session are one party: State does not report their edits to each other. The same goes for the teammates of a Claude Code [agent team](https://code.claude.com/docs/en/agent-teams) that run inside their lead's process (its default): their hooks carry the session of the lead. Teammates in panes of their own are sessions of their own. A subagent with a worktree of its own hears of the others' API changes, overlapping edits and migration numbers as any other session does.
 
+### May the agents call State's tools?
+
+Claude Code and Antigravity ask you before every call of an MCP tool, and refuse it where nobody can answer (`claude -p`, `agy -p`). Hooks need no permission, so news still comes, but such an agent cannot take a task, record a decision or write to another agent.
+
+Run in a terminal, `state up` asks you once whether to allow State's tools, and on a yes adds one rule to the program's own settings:
+
+| Program | Rule in `permissions.allow` | File |
+|---|---|---|
+| Claude Code | `mcp__state__*` | `~/.claude/settings.json` |
+| Antigravity's CLI | `mcp(state/*)` | `~/.gemini/antigravity-cli/settings.json` |
+
+A rule in `deny` or `ask` that covers every MCP server (`mcp__*`, `mcp(*)`) stands before any rule that allows. `state up` then names it and asks whether to take it out; Enter leaves it. A script, or an agent that runs `state up`, is not asked: nothing changes, and the output says what is missing. `state status` says it too. `state down --unwire` takes the rule out and puts back what was taken out for it.
+
+The Antigravity app keeps its permissions in its own settings, where only you can change them.
+
 ## Codex
 
 - **Hooks.** `state up` writes `~/.codex/hooks.json` (`state install`: the repository's `.codex/hooks.json`). Approve the hooks once in the Codex TUI with `/hooks`.
@@ -39,17 +54,20 @@ codex mcp add state -- state mcp codex
 
 `state up` adds a hook block named `state` to `~/.gemini/config/hooks.json` (read by the
 Antigravity app, IDE and CLI) and the MCP server to `~/.gemini/config/mcp_config.json`.
+`state install` writes the same into one repository: `.agents/hooks.json` and
+`.agents/mcp_config.json`. The app reads those once you trust the folder.
 
 - `SessionStart` and the first `PreInvocation` of a turn work like session start and prompt submit;
   later model calls in the turn only pick up news, delivered as a `systemMessage` in `injectSteps`.
 - `PreToolUse` answers `{"decision": "allow"}` or `"deny"` with the reason (pause and freeze are
-  enforced). Antigravity treats a missing answer as a refusal, so `state-hook` answers `allow` on
-  its own whenever State cannot be reached.
+  enforced). When State cannot be reached, `state-hook` answers `allow` on its own.
 - `PostToolUse` records edits (`write_file`, `edit_file`), reads (`read_file`) and commands
   (`run_command`). News after a tool is appended to its output when Antigravity sends that output
   (app 2.38+ / CLI 1.5.22+). Otherwise it waits for the next model call: State never marks news
   as read on a hook whose answer the model does not see.
-- Each conversation, including each subagent, is its own agent in State (`conversationId`).
+- Each conversation is an agent of its own (`conversationId`). A subagent belongs to the
+  conversation it works for (`rootConversationId`), as in Claude Code: a lock is the whole
+  session's, and their edits in one folder are one party's.
 
 ## Grok Build (the editor previously called Cursor)
 

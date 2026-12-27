@@ -19,6 +19,7 @@ It does everything in one go and prints what it did:
 - finds the agents on this machine and wires them **globally**, for every repository and worktree:
   Claude Code, Codex, Antigravity and Grok Build (the editor previously called Cursor) get hooks and the MCP server
   `state`; your own Claude Code and Codex also get `state-operator`;
+- asks you once whether these agents may call State's tools without asking you each time;
 - scans the repository (all its worktrees) and shows a few links it already understands, such as
   `web/src/LoginForm.tsx → /api/auth/login → server/auth.ts`.
 
@@ -31,8 +32,8 @@ the daemon and `state down --unwire` also removes the wiring.
 ### Without `state up`
 
 To wire one repository by hand instead: run `state serve` in a terminal, then
-`state install /path/to/repo` (writes `.claude/settings.json`, `.mcp.json` and `.codex/hooks.json`
-in that repository; a new worktree only gets them once they are committed, or run
+`state install /path/to/repo` (writes `.claude/settings.json`, `.mcp.json`, `.codex/hooks.json`,
+`.agents/hooks.json` and `.agents/mcp_config.json` in that repository; a new worktree only gets them once they are committed, or run
 `state install` in it too).
 
 ## 2. Open the dashboard
