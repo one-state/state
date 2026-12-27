@@ -564,7 +564,7 @@ fn open_on(engine: &Engine, info: &GitInfo, res: &str) -> Vec<Open> {
             if s.agents.get(&agent)?.worktree.as_deref() != Some(info.toplevel.as_str()) {
                 return None;
             }
-            let change = s.changes_of(changed).find(|cc| cc.agent == c.agents.first().cloned())?;
+            let change = s.changes_of(changed).find(|cc| c.is_over(cc))?;
             Some(Open { id: c.id.clone(), agent, changed: changed.clone(), dep: dep.clone(), change: change.clone(), now: crate::api_news::changed_copy(s, changed, change), last: c.check.clone() })
         };
         s.conflicts.values().filter_map(open).collect()

@@ -616,7 +616,7 @@ pub fn moved_here(s: &State, idx: &Index, res: &str, wt: Option<&str>, out: &mut
             continue;
         }
         for a in cc.notified.iter().filter(|a| live(s, a)) {
-            let (waits, problem) = (s.undelivered(a, &cc.key(r)).is_some(), s.open_conflict_by_key(&format!("dep:{r}:{a}")).filter(|c| c.agents.first() == cc.agent.as_ref()));
+            let (waits, problem) = (s.undelivered(a, &cc.key(r)).is_some(), s.open_conflict_by_key(&format!("dep:{r}:{a}")).filter(|c| c.is_over(cc)));
             if !waits && problem.is_none() {
                 continue;
             }
@@ -672,7 +672,7 @@ fn taken_back(s: &State, idx: &Index, res: &str, cc: &ContractChange, taken: Vec
             back.extend(gone);
             out.push(notify(a, "contract_undone", severity, format!("{by}'s change to the public API of {} {} was taken back: {}. If you adapted code to it, adapt it back.", short(res), branch_of(s, cc.worktree.as_deref()), first_lines(back)), vec![res.to_string()], format!("undone:{}", cc.key(res))));
         }
-        if let Some(c) = s.open_conflict_by_key(&format!("dep:{res}:{a}")).filter(|c| c.agents.first() == cc.agent.as_ref()) {
+        if let Some(c) = s.open_conflict_by_key(&format!("dep:{res}:{a}")).filter(|c| c.is_over(cc)) {
             let dep = c.resources.get(1).unwrap_or(&c.resources[0]);
             let asks = crate::contracts::asks(&left.0, &left.1, now);
             let asks = if dep == res { asks } else { asked_of(s, idx, res, dep, "imports", a, asks, cc, now) };
@@ -699,7 +699,7 @@ pub fn checked(s: &State, idx: &Index, id: &String, agent: &str, verdict: &str, 
         "ok" => out.push(Body::ConflictResolved { id: id.clone(), by: by.to_string(), note: format!("{} adapted {}: {evidence}", s.agent_label(by), short(&dep)) }),
         "missing" => {
             // a change that is not in its copy: what is missing is for the merge
-            let elsewhere = s.changes_of(&res).find(|cc| cc.agent.as_ref() == c.agents.first()).filter(|cc| !same_copy(s, cc, agent) && news_to(s, idx, &res, cc, agent, None) != (vec![], vec![]));
+            let elsewhere = s.changes_of(&res).find(|cc| c.is_over(cc)).filter(|cc| !same_copy(s, cc, agent) && news_to(s, idx, &res, cc, agent, None) != (vec![], vec![]));
             let when = elsewhere.map(|cc| format!(" It has to match when {}, not before.", where_it_is(s, cc, &res, agent).0)).unwrap_or_default();
             out.push(notify(agent, "check", "warn", format!("{} still does not match the new API of {}: {evidence}.{when}", short(&dep), short(&res)), vec![res.clone(), dep.clone(), id.clone()], format!("check:{id}")));
         }

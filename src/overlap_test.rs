@@ -938,3 +938,97 @@ fn a_stated_plan_outlives_a_to_do_list_and_a_go_on() {
     }
     assert!(silent.is_empty(), "ben plans to change what ana left, and was not told after: {silent:?}");
 }
+
+/// The open problems of the kind "a changed API may break a file", and how the others were settled.
+fn breaks(s: &Shop) -> (usize, Vec<String>) {
+    s.engine.read(|st| {
+        let all: Vec<_> = st.conflicts.values().filter(|c| c.kind == "dependency").collect();
+        (all.iter().filter(|c| c.status == "open").count(), all.iter().filter_map(|c| c.resolution.clone()).collect())
+    })
+}
+
+/// `ben` plans to change app.js, which builds on list.js; then `ana` renames what list.js offers.
+fn planned_and_broken(name: &str) -> Shop {
+    let s = neighbours(name);
+    plans(&s, "ben", "show the list", &["src/app.js"]);
+    renames_list(&s, "ana", "w1");
+    assert_eq!(breaks(&s).0, 1, "a file someone is about to change is broken");
+    s.engine.tick();
+    assert_eq!(breaks(&s).0, 1, "the plan stands");
+    s
+}
+
+fn plans(s: &Shop, sid: &str, text: &str, files: &[&str]) {
+    crate::rpc::call(&s.engine, "intent.set", &json!({"agent": crate::sessions::agent_id("codex", sid), "text": text, "resources": files})).unwrap();
+}
+
+fn renames_list(s: &Shop, sid: &str, folder: &str) {
+    s.sh(sid, folder, "printf 'export const items = [];\\n' > src/list.js");
+    s.scan(folder);
+}
+
+/// What an agent only planned is no problem of its any more when it plans something else, or leaves.
+#[test]
+fn a_change_that_would_break_only_a_plan_is_settled_with_the_plan() {
+    let s = planned_and_broken("plan-replaced");
+    plans(&s, "ben", "write the docs", &["README.md"]);
+    s.engine.tick();
+    let (open, notes) = breaks(&s);
+    assert!(open == 0 && notes[0].contains("no longer plans"), "{open} {notes:?}");
+
+    let s = planned_and_broken("plan-ended");
+    s.hook("ben", "w2", "SessionEnd", json!({}));
+    s.engine.tick();
+    assert_eq!(breaks(&s).0, 0);
+}
+
+/// But work that was done stays to be adapted, whatever its author does next.
+#[test]
+fn a_change_that_breaks_work_done_stands_when_the_plan_is_gone() {
+    let s = planned_and_broken("plan-done");
+    s.edit("ben", "w2", "src/app.js", "// ben");
+    plans(&s, "ben", "write the docs", &["README.md"]);
+    s.engine.tick();
+    assert_eq!(breaks(&s).0, 1);
+    s.hook("ben", "w2", "SessionEnd", json!({}));
+    s.engine.tick();
+    assert_eq!(breaks(&s).0, 1);
+}
+
+/// A change nobody is known to have made is settled like any other once the code fits it.
+#[test]
+fn a_change_by_nobody_known_is_settled_when_the_code_is_adapted() {
+    let s = shop("nobody");
+    s.start("ben", "w2");
+    s.scan("w1");
+    s.scan("w2");
+    s.edit("ben", "w2", "src/app.js", "// ben");
+    std::fs::write(s.tmp.join("w1/src/list.js"), "export const items = [];\n").unwrap();
+    s.scan("w1");
+    assert!(s.engine.read(|st| st.conflicts.values().any(|c| c.kind == "dependency" && c.title.starts_with("someone's change"))));
+    s.sh("ben", "w2", "printf 'import { items } from \"./list.js\";\\nitems.push(1);\\n' > src/app.js");
+    s.scan("w2");
+    let (open, notes) = breaks(&s);
+    assert!(open == 0 && notes[0].contains("adapted"), "{open} {notes:?}");
+}
+
+/// A change State no longer keeps cannot be compared with anything: the problem ends when the agent
+/// it was for has changed that API itself since, and only then.
+#[test]
+fn a_problem_about_a_forgotten_change_ends_when_its_agent_took_the_file_over() {
+    let s = neighbours("taken-over");
+    s.edit("ben", "w2", "src/app.js", "// ben");
+    renames_list(&s, "ana", "w1");
+    let id = |sid: &str| Some(crate::sessions::agent_id("codex", sid));
+    let settled = |by: Option<String>, folder: &str| {
+        let mut st = s.engine.read(|st| st.clone());
+        let change = st.contract_changes.values_mut().next().unwrap();
+        (change.agent, change.worktree) = (by, Some(s.dir(folder)));
+        crate::housekeeping::due(&st, crate::model::now_ms()).iter().any(|b| matches!(b, crate::model::Body::ConflictResolved { .. }))
+    };
+    assert_eq!(breaks(&s).0, 1);
+    assert!(settled(id("ben"), "w2"));
+    assert!(!settled(id("ben"), "w1"), "not in its own copy");
+    assert!(!settled(Some("codex-another".into()), "w2"), "another's change is another problem");
+    assert!(!settled(id("ana"), "w1"), "the change is still there");
+}
