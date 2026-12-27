@@ -48,6 +48,29 @@ pub fn folder_gone(s: &State, agent: &str, resource: &str, now: Ms) -> bool {
     folder(s, agent, resource).is_some_and(|w| !s.worktrees.contains_key(w)) && now - edited >= SCAN_LAG
 }
 
+/// Whether State no longer keeps the change that a dependency problem is about (a later one came
+/// after it, `changes::record`), and the last change of that API is `agent`'s own, in its own copy:
+/// it had the other's version before its eyes, and no check will ever compare the two.
+pub fn took_it_over(s: &State, agent: &str, problem: &Conflict) -> bool {
+    let Some(changed) = problem.resources.first() else { return false };
+    let own = |c: &ContractChange| c.worktree.is_some() && s.agents.get(agent).is_some_and(|a| a.worktree == c.worktree) && c.agent.as_ref().is_some_and(|a| s.same_family(a, agent));
+    !s.changes_of(changed).any(|c| problem.is_over(c)) && s.contract_changes.get(changed).is_some_and(own)
+}
+
+/// Whether all that ever linked `agent` to the file was a plan to change it, a claim or a task, and
+/// that is over: neither its session nor a subagent of it wrote the file, its folder holds no change
+/// to it, and nobody of them is about to make one. (An idle session comes back to its plan.)
+pub fn only_planned(s: &State, agent: &str, resource: &str, now: Ms) -> bool {
+    let one_of_them = |a: &str| s.same_family(a, agent);
+    let wrote = s.touches.get(resource).is_some_and(|t| t.iter().any(|(a, t)| t.last_write > 0 && one_of_them(a)));
+    let changed = || folder(s, agent, resource).and_then(|w| s.worktrees.get(w)).is_some_and(|w| w.dirty.iter().any(|d| d.path == path_of(resource)));
+    let plans = |a: &Agent| a.status != "ended" && a.intention.as_ref().is_some_and(|i| i.resources.iter().any(|r| patterns_overlap(r, resource)));
+    let planned = || s.agents.values().any(|a| plans(a) && one_of_them(&a.id));
+    let claimed = || s.claims.values().any(|c| c.expires > now && claim_covers(&c.resource, resource) && one_of_them(&c.agent));
+    let task = || s.tasks.values().any(|t| t.status == "claimed" && t.resources.iter().any(|r| patterns_overlap(r, resource)) && t.holder().is_some_and(one_of_them));
+    !wrote && !changed() && !planned() && !claimed() && !task()
+}
+
 /// When the file was last committed in the folder `place`: an edit made there before is in that
 /// commit (git dates it to the second), whoever changes the file next. 0: not that State knows.
 pub fn committed(s: &State, place: &str, path: &str) -> Ms {

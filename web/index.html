@@ -108,6 +108,7 @@ details.later .n { color: var(--faint); font-size: 13px; }
 details.left { padding-left: 14px; }
 details.left > summary { color: var(--text); }
 details.left > summary .n { padding-left: 14px; }
+details.left[open] > summary .now { display: none; }
 h2 .act { margin-left: auto; font-weight: 400; display: flex; gap: 4px; }
 .empty { color: var(--faint); padding: 6px 0; }
 .row { display: flex; gap: 12px; padding: 7px 8px; margin: 0 -8px; border-radius: 4px; align-items: baseline; }
@@ -947,7 +948,18 @@ function toolCalls(list) {
   return list.length ? list.map(t => `<div class="thread"><span class="when">${clock(t.ts)}</span><div class="main clip"><span class="muted">${esc(who(t.agent))}</span> <span class="mono">${esc(t.tool || t.hook)}</span> <span class="muted">${esc(short(t.target))}</span>${t.status === "error" ? ` ${tag("failed", "red")} <span class="faint small">${esc(t.detail)}</span>` : ""}</div></div>`).join("") : `<div class="empty">No tool calls seen. They come from agents with hooks.</div>`;
 }
 
-// ---- Tasks & locks: search, status, owner
+// ---- Tasks & locks: what each agent has left to do, then the shared list (search, status, owner)
+const planSteps = plan => plan.map(p => `<div class="small ${p.status === "completed" ? "faint" : p.status === "in_progress" ? "" : "muted"}">${p.status === "completed" ? "✓" : p.status === "in_progress" ? "→" : "·"} ${esc(p.text)}</div>`).join("");
+function ownSteps() {
+  const left = a => ((a.intention || {}).plan || []).filter(p => p.status !== "completed");
+  const at = S.agents.filter(a => a.status !== "ended" && inProj(a) && left(a).length).sort((x, y) => (y.status === "active") - (x.status === "active") || y.last_seen - x.last_seen);
+  const row = a => {
+    const plan = a.intention.plan, now = plan.find(p => p.status === "in_progress") || left(a)[0], k = "steps:" + a.id;
+    return `<details class="later left" data-left="${esc(k)}"${LEFTOPEN.has(k) ? " open" : ""}><summary>${agentLink(a.id)} <span class="faint small">${plan.length - left(a).length} of ${plan.length} done${agentStatus(a) === "active" ? "" : ` · ${agentStatus(a) === "paused" ? "paused" : "quiet"}, ${ago(a.last_seen)}`}</span><div class="n now clip">${esc(now.text)}</div></summary><div style="padding:0 0 6px 14px">${planSteps(plan)}</div></details>`;
+  };
+  return `<h2>Agents' steps <span class="n">${at.length || ""}</span></h2>
+  ${at.length ? at.map(row).join("") : `<div class="empty">No agent has steps left. An agent's own to-do list shows up here while it works.</div>`}`;
+}
 let taskStatus = "active", taskQuery = "";
 function work() {
   const sel = SEL.tasks, q = taskQuery.trim().toLowerCase();
@@ -968,20 +980,22 @@ function work() {
   const label = {blocked: "Blocked", claimed: "Taken", open: "Open — anyone can take these", done: "Done", cancelled: "Cancelled"};
   return `
   <h1>Tasks & locks</h1>
-  <div class="sub">A shared to-do list the agents take work from, and the files they reserved. Every task and lock has exactly one owner: two agents can never take the same one.</div>
+  <div class="sub">What each agent is going through, a shared list that agents take work from, and the files they reserved.</div>
+  ${ownSteps()}
+  <h2>Shared tasks <span class="n">${tasks.length || ""}</span></h2>
   <div class="compose"><input id="task-title" placeholder="Add a task any agent can pick up" autocomplete="off"><button class="btn primary" id="task-add">Add</button></div>
   <div class="toolbar" style="margin-top:14px">
     <span class="seg">${STAT.map(([k, l]) => `<button data-tstat="${k}" class="${taskStatus === k ? "on" : ""}">${l}</button>`).join("")}</span>
     <input class="search-in" id="task-q" placeholder="Search tasks" value="${esc(taskQuery)}" autocomplete="off">
     ${agentPicker("tasks", counts)}
   </div>
-  ${tasks.length ? order.filter(k => groups[k]).map(k => `<h2>${label[k]} <span class="n">${groups[k].length}</span></h2>${groups[k].map(trow).join("")}`).join("") : `<div class="empty" style="margin-top:14px">No tasks match.</div>`}
+  ${tasks.length ? order.filter(k => groups[k]).map(k => `<h2>${label[k]} <span class="n">${groups[k].length}</span></h2>${groups[k].map(trow).join("")}`).join("") : `<div class="empty" style="margin-top:14px">${S.tasks.length ? "No tasks match." : "Nothing here yet. This list is for several agents: add a task, and one of them takes it."}</div>`}
   <h2>Locks <span class="n">${S.claims.length}</span><span class="act"><button class="btn" data-preset="freeze">Freeze a file…</button></span></h2>
   ${S.claims.length ? S.claims.map(c => `<div class="row">
       <span style="width:84px;flex:none">${c.agent.startsWith("human") || c.agent.startsWith("supervisor") ? tag("frozen", "red") : st(c.mode)}</span>
       <div class="main">${fileLink(c.resource)} <span class="muted">· ${agentLink(c.agent)}</span>${c.reason ? `<div class="muted small">${esc(c.reason)}</div>` : ""}</div>
       <span class="side">ends in ${dur(Math.max(0, c.expires - Date.now()))}</span>
-      <button class="btn" data-release="${esc(c.id)}">Unlock</button></div>`).join("") : `<div class="empty">Nothing is locked.</div>`}`;
+      <button class="btn" data-release="${esc(c.id)}">Unlock</button></div>`).join("") : `<div class="empty">Nothing is locked. Agents lock only what git cannot merge, such as migrations and lockfiles.</div>`}`;
 }
 
 // ---- Branches: one compact line each; click for the branch's story
@@ -1275,7 +1289,7 @@ function agentPage() {
   <h2>Now</h2>
   ${v.paused ? `<div style="color:var(--orange)">${pausedBy(v.paused)}</div>` : ""}
   <div>${i.text ? esc(i.text) : `<span class="faint">Hasn't said what it's doing.</span>`}</div>
-  ${plan.length ? `<div style="margin-top:6px">${plan.map(p => `<div class="small ${p.status === "completed" ? "faint" : p.status === "in_progress" ? "" : "muted"}">${p.status === "completed" ? "✓" : p.status === "in_progress" ? "→" : "·"} ${esc(p.text)}</div>`).join("")}</div>` : ""}
+  ${plan.length ? `<div style="margin-top:6px">${planSteps(plan)}</div>` : ""}
   ${v.last_tool ? `<div class="faint small" style="margin-top:6px">Last action: ${esc(v.last_tool)} ${esc(rel(v.last_target, v.worktree))} · ${ago(v.last_ts)}</div>` : ""}
   ${v.waiting.length ? `<div style="margin-top:8px;color:var(--orange)">${plural(v.waiting.length, "message")} waiting for it${v.status !== "active" ? ` — it will see ${v.waiting.length === 1 ? "it" : "them"} the next time it runs` : " — it sees them on its next step"}</div>` : ""}
   ${v.status !== "active" ? `<div class="faint small" style="margin-top:6px">“Quiet” means no activity for ${dur(s.quiet_for_ms)}: it may be waiting for a prompt, or its process may have finished. Messages, Resume and Pause take effect when it next runs — state records them but cannot start an agent by itself.</div>` : ""}

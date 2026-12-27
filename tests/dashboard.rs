@@ -149,6 +149,18 @@ fn the_page_says_who_paused_and_what_is_not_pushed() {
     assert_eq!(page["people"], json!([["you", "you", "you", "you"], ["you", "claude · shop", "you", "bo"]]));
 }
 
+/// What an agent has on its own to-do list is on the page of the tasks, with the project it is of.
+#[test]
+fn the_page_shows_the_steps_of_an_agent() {
+    let d = Daemon::new("steps");
+    let items = json!([{"content": "Read the posts", "status": "completed"}, {"content": "Fix <the> dates", "status": "in_progress"}, {"content": "Test", "status": "pending"}]);
+    d.hook("claude", "s-blog", "blog", json!({"hook_event_name": "PostToolUse", "tool_name": "mcp__ccd_turn__update_plan", "tool_use_id": "t1", "tool_input": {"items": items}, "tool_response": "Plan shown"}));
+    let Some(page) = d.page("steps") else { return };
+    let (all, other) = (page["page"].as_str().unwrap(), page["other"].as_str().unwrap());
+    assert!(all.contains("1 of 3 done") && all.contains("Fix &lt;the&gt; dates") && all.contains("Nothing here yet"), "{all}");
+    assert!(other.contains("No agent has steps left") && !other.contains("dates"), "{other}");
+}
+
 /// "Wake it with your answer" is an answer: the question does not go on waiting for one.
 #[test]
 fn a_question_answered_by_waking_the_agent_is_answered() {

@@ -865,6 +865,14 @@ pub struct Conflict {
     pub check: Option<String>,
 }
 
+impl Conflict {
+    /// Whether a dependency problem is about this change: of the same author, or of nobody known both
+    /// (the problem names its author first, "" for nobody).
+    pub fn is_over(&self, change: &ContractChange) -> bool {
+        self.agents.first().filter(|a| !a.is_empty()) == change.agent.as_ref()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Notification {
     pub id: String,

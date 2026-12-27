@@ -291,17 +291,57 @@ pub fn mentioned_resources(engine: &Engine, info: &GitInfo, cwd: &str, text: &st
 pub fn plan_items(input: &Value) -> Option<Vec<PlanItem>> {
     // Claude TodoWrite: {todos:[{content,status,activeForm}]}; Codex update_plan: {plan:[{step,status}]}
     let arr = input.get("todos").or_else(|| input.get("plan")).and_then(|v| v.as_array())?;
-    Some(
-        arr.iter()
-            .map(|t| PlanItem { text: clip(&crate::secrets::redact(t.get("content").or_else(|| t.get("step")).and_then(|v| v.as_str()).unwrap_or("")), 140), status: text(t, "status").to_string(), ..Default::default() })
-            .filter(|p| !p.text.is_empty())
-            .collect(),
-    )
+    Some(arr.iter().filter_map(plan_item).collect())
+}
+
+fn plan_item(t: &Value) -> Option<PlanItem> {
+    let what = t.get("content").or_else(|| t.get("step")).and_then(|v| v.as_str())?;
+    let item = PlanItem { text: clip(&crate::secrets::redact(what), 140), status: text(t, "status").to_string(), ..Default::default() };
+    (!item.text.is_empty()).then_some(item)
+}
+
+/// The task list of Claude's desktop app, which Claude Code keeps there instead of its own.
+const APP_LIST: &str = "mcp__ccd_turn__update_plan";
+/// Ends the turn in the app, which checks the list off.
+const APP_DONE: &str = "mcp__ccd_turn__wrap_up";
+
+/// Whether a call of this tool changes the session's plan step by step (`plan_step`).
+pub fn changes_steps(tool: &str) -> bool {
+    matches!(tool, "TaskCreate" | "TaskUpdate" | APP_LIST | APP_DONE)
+}
+
+/// The app's list after a call: `{items: [{content, status}]}` is a new one, `{advance: true}` ends
+/// the step in progress and begins the next, `{done: [2], start: 4}` counts from 1. None: no change.
+fn app_list(plan: &[PlanItem], tool: &str, input: &Value) -> Option<Vec<PlanItem>> {
+    if let Some(items) = input["items"].as_array().filter(|_| tool == APP_LIST) {
+        return Some(items.iter().filter_map(plan_item).collect());
+    }
+    let mut now = plan.to_vec();
+    if tool == APP_DONE {
+        now.iter_mut().for_each(|p| p.status = "completed".into());
+    } else {
+        let at = |n: &Value| (n.as_u64()? as usize).checked_sub(1);
+        let mut begin = input["start"].is_u64().then(|| at(&input["start"])).flatten();
+        for i in input["done"].as_array().into_iter().flatten().filter_map(at) {
+            if let Some(p) = now.get_mut(i) {
+                p.status = "completed".into();
+            }
+        }
+        if input["advance"] == true {
+            now.iter_mut().filter(|p| p.status == "in_progress").for_each(|p| p.status = "completed".into());
+            begin = begin.or(now.iter().position(|p| p.status == "pending"));
+        }
+        if let Some(p) = begin.and_then(|i| now.get_mut(i)) {
+            p.status = "in_progress".into();
+        }
+    }
+    let changed = now.iter().zip(plan).any(|(a, b)| a.status != b.status);
+    changed.then_some(now)
 }
 
 /// Claude Code's own task list, one step a call: TaskCreate `{subject}` answers `{task: {id}}`,
-/// TaskUpdate gives `{taskId, status}`. The steps make up the session's plan (its subagents share
-/// the list).
+/// TaskUpdate gives `{taskId, status}`; or the app's (`app_list`). The steps make up the session's
+/// plan (its subagents share the list).
 pub fn plan_step(engine: &Engine, agent: &str, tool: &str, input: &Value, resp: &Value) {
     // several come at once: each builds on the one before, also on an edge, whose replica lags
     static ONE: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
@@ -312,6 +352,12 @@ pub fn plan_step(engine: &Engine, agent: &str, tool: &str, input: &Value, resp: 
         engine.live.lock().unwrap().plans.insert(agent.to_string(), plan.clone());
         let _ = engine.commit(agent, None, vec![Body::Intention { agent: agent.to_string(), text: String::new(), resources: vec![], source: "plan".into(), plan }]);
     };
+    if tool == APP_LIST || tool == APP_DONE {
+        if let Some(now) = app_list(&plan, tool, input) {
+            keep(now);
+        }
+        return;
+    }
     let subject = clip(&crate::secrets::redact(text(input, "subject")), 140);
     if tool == "TaskCreate" {
         let id = text(&resp["task"], "id").to_string();

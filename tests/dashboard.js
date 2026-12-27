@@ -74,6 +74,11 @@ const SCENES = {
     await d.run(`openInput.run("In cents")`); await d.run("load()");
     return {before, after: item() || null, toast: d.el("toast").textContent};
   },
+  // Tasks & locks: an agent's own steps, the open one first, and an empty shared list
+  async steps(get) {
+    const d = open(get); await until(() => d.run("S"));
+    return {page: text(d.run("work()")), other: text(d.run(`PROJ = projects().find(p => p.startsWith("shop")); work()`))};
+  },
   // who paused it, and commits on main that nobody pushed
   async words(get) {
     const d = open(get); await until(() => d.run("S"));
