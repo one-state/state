@@ -107,6 +107,7 @@ mod noted;
 mod overlap;
 mod params;
 mod persist;
+mod plugins;
 mod premerge;
 mod process;
 mod project;

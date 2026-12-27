@@ -5,7 +5,7 @@
 
 use crate::briefing::briefing;
 use crate::delivery::{deliver, deliver_for, deliver_with_work, quiet_ms, Work};
-use crate::dialects::{antigravity, grok};
+use crate::dialects::{antigravity, copilot, gemini, grok, plugged};
 use crate::engine::{short, Engine, TraceRow};
 use crate::git::GitInfo;
 use crate::goals::{goal_from_file, mentioned_resources, plan_items, plan_step, prompt_goal, prompt_lines};
@@ -20,8 +20,10 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
-/// Every agent's hooks end up here. Claude Code and Codex speak the native format; Antigravity
-/// and Grok Build (formerly Cursor) are translated in and their answers translated back out.
+/// Every agent's hooks end up here. Claude Code and Codex speak the native format; Antigravity,
+/// Grok Build (formerly Cursor), Gemini CLI and Copilot CLI are translated in and their answers
+/// translated back out. OpenCode, Pi and Hermes have a plugin of State's own that speaks the native
+/// format and leaves the tools as they are called there.
 pub fn handle(engine: &Arc<Engine>, kind: &str, raw: &[u8]) -> String {
     let v = match serde_json::from_slice::<Value>(raw) {
         Ok(v) => v,
@@ -39,6 +41,9 @@ pub fn handle(engine: &Arc<Engine>, kind: &str, raw: &[u8]) -> String {
     match kind {
         "antigravity" => antigravity(engine, &v, raw.len()),
         "grok" | "cursor" => grok(engine, &v, raw.len()),
+        "gemini" => gemini(engine, &v, raw.len()),
+        "copilot" => copilot(engine, &v, raw.len()),
+        "opencode" | "pi" | "hermes" => native(text(&v, "hook_event_name"), plugged(engine, kind, &v, raw.len())),
         _ => native(text(&v, "hook_event_name"), take_step(engine, kind, &v, raw.len())),
     }
 }
