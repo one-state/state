@@ -59,7 +59,6 @@ h1 { font-size: 42px; line-height: 1.12; letter-spacing: -0.02em; margin: 0 0 14
 .openin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; color: var(--muted); }
 .openin a { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font-weight: 500; text-decoration: none; }
 .openin a:hover { background: var(--hover); }
-.openin .hint { color: var(--faint); }
 .openin[hidden] { display: none; }
 .get .openin { padding: 10px 16px; border-top: 1px solid var(--line); }
 .closing .openin { margin: 0 0 16px; }
@@ -428,15 +427,21 @@ function copyPane() {
 document.getElementById("prompt-show").textContent = PROMPT;
 // Links that open an agent's desktop app with the prompt typed in; none of them sends it. A page cannot
 // tell whether the app is there, so the prompt is copied as well.
-const OPEN = [["Claude Code", "claude://code/new?q="], ["Codex", "codex://new?prompt="], ["Grok Build", "cursor://anysphere.cursor-deeplink/prompt?text="]];
+const typed = encodeURIComponent(PROMPT);
+const OPEN = [
+  ["Claude Code", `claude://code/new?q=${typed}`],
+  ["Codex", `codex://new?prompt=${typed}`],
+  ["Copilot", `https://github.com/copilot/app/launch?open=${encodeURIComponent(`ghapp://session/new?prompt=${typed}`)}`],  // GitHub's page opens the app
+  ["Grok Build", `cursor://anysphere.cursor-deeplink/prompt?text=${typed}`],
+];
 document.querySelectorAll(".openin").forEach(row => {
   row.append("Open in");
   OPEN.forEach(([name, link]) => {
-    const a = document.createElement("a"); a.textContent = name; a.href = link + encodeURIComponent(PROMPT);
-    a.onclick = () => { navigator.clipboard?.writeText(PROMPT).catch(() => {}); toast(`Opening ${name}. If nothing opens, paste the prompt: it is copied.`, 5000); };
+    const a = document.createElement("a"); a.textContent = name; a.href = link;
+    if (link.startsWith("https:")) { a.target = "_blank"; a.rel = "noopener"; }
+    a.onclick = () => { navigator.clipboard?.writeText(PROMPT).catch(() => {}); toast(`Choose your project in ${name} and send. Nothing opened? The prompt is copied: paste it.`, 7000); };
     row.append(a);
   });
-  const hint = document.createElement("span"); hint.className = "hint"; hint.textContent = "Pick your project's folder, then send."; row.append(hint);
 });
 document.querySelectorAll("[data-prompt-copy]").forEach(b => b.onclick = () => copy(PROMPT, "Prompt copied. Paste it to your agent."));
 const promptShow = document.getElementById("prompt-show");
