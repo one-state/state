@@ -51,7 +51,7 @@ give the daemon one:
 | `STATE_WITHHOLD` | edge | unset | Keep parts of what a connected machine sends to the cloud: `goals`, `plans`, `commits`, `api`, or `all`. See [Security and data](security.md#keeping-some-of-it-on-the-machine). |
 | `STATE_TOKEN_IDLE_DAYS` | cloud | `90` | A token unused this long stops working. |
 | `STATE_RATE_PER_S` | cloud | `200` | Requests a second per credential (burst ten times that). Unauthenticated requests, and those with a credential that was never good: 1 a second per address. |
-| `STATE_VERSION` | install script | latest | Release tag for `install.sh` to install, e.g. `v0.2.0`. |
+| `STATE_VERSION` | install script, `state update` | latest | Release tag to install, e.g. `v0.2.0`. |
 | `STATE_GIT_FETCH` | local, edge | unset (off) | Seconds between background `git fetch --prune origin`; values below 30 are ignored. |
 | `STATE_LLM` | local | unset | `claude` adds a model call per finished turn to extract decisions and notes. Otherwise only explicit markers ("Decision:", "Learned:") are used. In a repository shared with a team neither is: what an agent says to its human stays on the machine, and it shares with `state_decide` and `state_remember`. |
 | `STATE_PROCESS` | hook | the agent's process id | Names the agent's process, for a wrapper that starts an agent's hooks and its `state mcp` server from different processes: give both the same name (up to 64 letters, digits, `-`, `_`, `.`). It ties tool calls to the right session when several sessions of one agent work in one folder, so it must differ from session to session: do not set it in a shared config. A launcher that only stands between the agent and `state mcp` (`npx`, `doppler run --`) needs none. A session whose name is not a process id is not ended when its process dies; it goes idle after 15 minutes. |
@@ -90,7 +90,7 @@ On a machine (local daemon or edge):
   addr            the daemon's address, when it is not 127.0.0.1:7777
   dir             the data directory, when `state up` was given another STATE_DIR (always in ~/.state)
   agent-permissions.json  what you answered when asked to allow State's tools (always in ~/.state)
-  agent-folders   settings folders wired because CLAUDE_CONFIG_DIR or CODEX_HOME named them (always in ~/.state)
+  agent-folders   settings folders wired because CLAUDE_CONFIG_DIR, CODEX_HOME and the like named them (always in ~/.state)
   operator.token  the human's key to this daemon (mode 0600): see Security
   processes.json  which process each session runs in
   wake/           what woken agents printed

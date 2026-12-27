@@ -4,7 +4,7 @@
 /// Grok Build's permission hooks treat a missing or malformed answer as a refusal: without an
 /// "allow" the agent would stop because State is down. Antigravity reads `{}` as an allow (its hook
 /// docs: `decision` defaults to allow, and a failed hook fails open); its PreToolUse still gets the
-/// explicit one (spec HOOK-1). Claude Code and Codex need no answer at all.
+/// explicit one (spec HOOK-1). All the others need no answer at all.
 pub fn answer(kind: &str, event: &str) -> &'static str {
     match (kind, event) {
         ("antigravity", "PreToolUse") => r#"{"decision":"allow"}"#,

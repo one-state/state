@@ -461,7 +461,7 @@ async fn device_approve(AxState(c): AxState<St>, headers: HeaderMap, Json(body):
 
 // ---------------------------------------------------------------- install and agent-readable pages
 
-const INSTALL: &str = include_str!("../web/install.sh");
+pub const INSTALL: &str = include_str!("../web/install.sh");
 const LLMS: &str = include_str!("../web/llms.txt");
 
 fn text(body: impl IntoResponse, ctype: &'static str) -> Response {

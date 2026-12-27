@@ -1,11 +1,13 @@
 //! State's hooks and MCP servers in the configs of the agents on this machine: Claude Code, Codex,
-//! Grok Build, Antigravity.
+//! Grok Build, Antigravity, Gemini CLI, Copilot CLI, OpenCode, Pi, Hermes. The last three get a small
+//! plugin instead of hooks (`plugins.rs`).
 //!
 //! Config files are only ever extended: other hooks and MCP servers stay untouched, and the
 //! first change to a file keeps a `<file>.before-state` copy.
 
 use crate::daemon::{exe, run};
 use crate::grants::{self, Grant};
+use crate::plugins::Plugin;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -158,7 +160,35 @@ fn merge_grok_hooks(path: &Path, plan: &Plan) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Claude Code's and Codex's hooks file: add (or refresh) State's group for every event, or take it
+/// Copilot CLI: a file of State's own among its hooks, `~/.copilot/hooks/state.json`. Configured under
+/// Claude Code's names, the events come with Claude Code's payloads.
+fn wire_copilot(path: &Path, plan: &Plan) -> Result<bool, String> {
+    let now = read_json(path)?;
+    let theirs = |h: &Value| !is_ours(h);
+    if now["hooks"].as_object().is_some_and(|o| o.values().any(|v| v.as_array().is_none_or(|a| a.iter().any(theirs)))) {
+        return Err(format!("{} has hooks that are not State's, left it alone", path.display()));
+    }
+    if !plan.add {
+        if path.exists() && !plan.dry {
+            std::fs::remove_file(path).map_err(|e| format!("cannot delete {}: {e}", path.display()))?;
+        }
+        return Ok(now != json!({}));
+    }
+    // (it refuses every tool call when the program of this hook is gone; `exec` keeps the hook a child
+    // of Copilot itself: `process.rs`)
+    let hook = hook_cmd("copilot");
+    let program = hook.strip_suffix(" copilot").and_then(|h| h.strip_suffix(" hook").or(Some(h))).unwrap_or(&hook);
+    let run = json!([{"type": "command", "command": format!("[ -x {program} ] || exit 0; exec {hook}"), "timeoutSec": 5}]);
+    let events: serde_json::Map<String, Value> = events("copilot").iter().map(|e| (e.to_string(), run.clone())).collect();
+    let want = json!({"version": 1, "hooks": events});
+    if now == want {
+        return Ok(false);
+    }
+    write_json(path, &want, &Plan { add: false, ..*plan })?;
+    Ok(true)
+}
+
+/// Claude Code's, Codex's and Gemini CLI's hooks file: add (or refresh) State's group for every event, or take it
 /// out, keeping everyone else's hooks. Whether the file changed.
 pub fn wire_hooks(path: &Path, kind: &str, plan: &Plan) -> Result<bool, String> {
     let by_hand = |e| if plan.add { format!("{e}; no hooks, so no news: fix the file and run this again, or run `{}` on {} by hand", hook_cmd(kind), events(kind).join(", ")) } else { e };
@@ -175,7 +205,14 @@ fn events(kind: &str) -> &'static [&'static str] {
     // Claude Code also says when a subagent starts and ends, and reports a failed step apart
     const CLAUDE: &[&str] = &["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop", "Stop", "SessionEnd"];
     const NATIVE: &[&str] = &["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"];
-    if kind == "claude" { CLAUDE } else { NATIVE }
+    const GEMINI: &[&str] = &["SessionStart", "BeforeAgent", "BeforeTool", "AfterTool", "AfterAgent", "SessionEnd"];
+    const COPILOT: &[&str] = &["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop", "Stop", "SessionEnd"];
+    match kind {
+        "claude" => CLAUDE,
+        "gemini" => GEMINI,
+        "copilot" => COPILOT,
+        _ => NATIVE,
+    }
 }
 
 /// Claude Code asks State before what may be refused (edits, shell) and before State's own tools:
@@ -194,7 +231,7 @@ fn merge_hooks(cfg: &mut Value, kind: &str, add: bool) -> Result<bool, String> {
     };
     for &ev in events(kind) {
         let was = hooks.get(ev).cloned().unwrap_or(json!([]));
-        let mut g = json!({"hooks": [{"type": "command", "command": hook_cmd(kind), "timeout": 3}]});
+        let mut g = json!({"hooks": [{"type": "command", "command": hook_cmd(kind), "timeout": if kind == "gemini" { 3_000 } else { 3 }}]});
         if kind == "claude" && ev == "PreToolUse" {
             g["matcher"] = json!(CLAUDE_MATCHER);
         }
@@ -225,6 +262,11 @@ fn merge_hooks(cfg: &mut Value, kind: &str, add: bool) -> Result<bool, String> {
 }
 
 pub fn merge_mcp(path: &Path, args: &[&str], plan: &Plan) -> Result<bool, String> {
+    merge_server(path, args, json!({}), plan)
+}
+
+/// `more`: what this agent wants to know of a new server beside its command.
+fn merge_server(path: &Path, args: &[&str], more: Value, plan: &Plan) -> Result<bool, String> {
     let mut cfg = read_json(path).map_err(|e| format!("{e}; add the server `state` ({} {}) by hand", exe().display(), args.join(" ")))?;
     let want = json!({"command": exe().to_string_lossy(), "args": args});
     let now = &cfg["mcpServers"]["state"];
@@ -240,7 +282,13 @@ pub fn merge_mcp(path: &Path, args: &[&str], plan: &Plan) -> Result<bool, String
         // what a person added to it (an `env`) stays
         match cfg["mcpServers"]["state"].as_object_mut() {
             Some(s) => s.extend(want.as_object().cloned().unwrap_or_default()),
-            None => cfg["mcpServers"]["state"] = want,
+            None => {
+                let mut new = want;
+                for (k, v) in more.as_object().into_iter().flatten() {
+                    new[k] = v.clone();
+                }
+                cfg["mcpServers"]["state"] = new;
+            }
         }
     } else if let Some(m) = cfg["mcpServers"].as_object_mut() {
         if m.remove("state").is_none() {
@@ -257,6 +305,7 @@ pub fn merge_mcp(path: &Path, args: &[&str], plan: &Plan) -> Result<bool, String
 }
 
 /// What to do to the agents' configs.
+#[derive(Clone, Copy)]
 pub struct Plan {
     /// put State's hooks and servers in; false: take them out
     pub add: bool,
@@ -503,5 +552,154 @@ pub fn agents(plan: &Plan) -> Vec<Wired> {
         w.granted(plan, Grant::antigravity(&h));
         out.push(w);
     }
+
+    // Gemini CLI: hooks and MCP in ~/.gemini/settings.json (the folder is Antigravity's too)
+    for f in Folder::of("gemini", "GEMINI_CLI_HOME", "") {
+        let settings = f.at.join(".gemini/settings.json");
+        if !f.named && !on_path("gemini") && !settings.exists() {
+            continue;
+        }
+        let mut w = Wired { name: "Gemini CLI", notes: f.notes(), ..Default::default() };
+        w.part(plan, "hooks", wire_hooks(&settings, "gemini", plan));
+        w.part(plan, "MCP", merge_mcp(&settings, &["mcp", "gemini"], plan));
+        w.granted(plan, Some(Grant::gemini(settings)));
+        f.remember(plan);
+        out.push(w);
+    }
+
+    // Copilot CLI: hooks in ~/.copilot/hooks, MCP in ~/.copilot/mcp-config.json (an editor's Copilot
+    // makes that folder too)
+    for f in Folder::of("copilot", "COPILOT_HOME", ".copilot") {
+        let hooks = f.at.join("hooks/state.json");
+        if !f.named && !on_path("copilot") && !hooks.exists() {
+            continue;
+        }
+        let mut w = Wired { name: "Copilot CLI", notes: f.notes(), ..Default::default() };
+        w.part(plan, "hooks", wire_copilot(&hooks, plan));
+        let r = merge_server(&f.at.join("mcp-config.json"), &["mcp", "copilot"], json!({"type": "local", "env": {}, "tools": ["*"]}), plan);
+        if plan.add && !plan.dry && r == Ok(true) {
+            w.notes.push("where nobody can answer (copilot -p), allow State's tools: --allow-tool=state".into());
+        }
+        w.part(plan, "MCP", r);
+        f.remember(plan);
+        out.push(w);
+    }
+
+    // OpenCode: one plugin in its config folder, which also adds the MCP server
+    let config = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or(h.join(".config")).join("opencode");
+    if on_path("opencode") || config.exists() || h.join(".opencode/bin/opencode").exists() {
+        let mut w = Wired { name: "OpenCode", ..Default::default() };
+        let r = Plugin::opencode(&config.join("plugins")).put(plan);
+        if w.part(plan, "hooks", r.clone()) {
+            w.part(plan, "MCP", r);
+        }
+        out.push(w);
+    }
+
+    // Pi: an extension and ~/.pi/agent/mcp.json
+    for f in Folder::of("pi", "PI_CODING_AGENT_DIR", ".pi/agent") {
+        let mut w = Wired { name: "Pi", notes: f.notes(), ..Default::default() };
+        w.part(plan, "hooks", Plugin::pi(&f.at.join("extensions")).put(plan));
+        w.part(plan, "MCP", merge_mcp(&f.at.join("mcp.json"), &["mcp", "pi"], plan));
+        f.remember(plan);
+        out.push(w);
+    }
+
+    // Hermes: a plugin that is switched on, and an MCP server, both in ~/.hermes/config.yaml by its CLI
+    for f in Folder::of("hermes", "HERMES_HOME", ".hermes") {
+        let mut w = Wired { name: "Hermes", notes: f.notes(), ..Default::default() };
+        w.hermes(plan, &f);
+        f.remember(plan);
+        out.push(w);
+    }
     out
+}
+
+impl Wired {
+    /// State has no way to write YAML and keep a person's file as it is: Hermes does it itself.
+    fn hermes(&mut self, plan: &Plan, f: &Folder) {
+        let yaml = std::fs::read_to_string(f.at.join("config.yaml")).unwrap_or_default();
+        let me = exe().to_string_lossy().to_string();
+        let ask = |args: &[&str]| match plan.dry || on_path("hermes") && answered(f.for_cli(Command::new("hermes").args(args)), "y\n") {
+            true => Ok(true),
+            false => Err(format!("do it with: hermes {}", args.join(" "))),
+        };
+        let plugin = Plugin::hermes(&f.at.join("plugins"));
+        let on = listed(&yaml, &["plugins", "enabled"], "state");
+        if plan.add {
+            let put = plugin.put(plan);
+            // (a file of somebody else's under this name is not switched on)
+            let enabled = put.and_then(|new| if on { Ok(new) } else { ask(&["plugins", "enable", "state"]) });
+            self.part(plan, "hooks", enabled);
+        } else {
+            let off = if on && plugin.is_there() { ask(&["plugins", "disable", "state"]) } else { Ok(false) };
+            self.part(plan, "hooks", plugin.put(plan).and_then(|gone| off.map(|o| o || gone)));
+        }
+        let there = section(&yaml, &["mcp_servers", "state"]);
+        let ours = there.as_ref().is_some_and(|s| s.contains(&me));
+        let mcp = match (plan.add, there.is_some()) {
+            (true, true) if ours => Ok(false),
+            (true, true) => Err(format!("config.yaml has another MCP server named state: put {me} mcp hermes in its place yourself")),
+            (true, false) => ask(&["mcp", "add", "state", "--command", &me, "--args", "mcp", "hermes"]),
+            (false, _) if ours => ask(&["mcp", "remove", "state"]),
+            (false, _) => Ok(false),
+        };
+        self.part(plan, "MCP", mcp);
+    }
+}
+
+/// Runs a command that may ask, with that answer typed. One that has not ended after a minute did not
+/// work.
+fn answered(cmd: &mut Command, answer: &str) -> bool {
+    use std::process::Stdio;
+    let Ok(mut child) = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    let _ = child.stdin.take().map(|mut i| std::io::Write::write_all(&mut i, answer.as_bytes()));
+    for _ in 0..600 {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(_) => return false,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
+/// What stands below these keys in a block of YAML, one inside the other.
+fn section(yaml: &str, keys: &[&str]) -> Option<String> {
+    let deep = |l: &str| l.len() - l.trim_start().len();
+    let mut text = yaml.to_string();
+    for key in keys {
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).collect();
+        let level = lines.first().map(|l| deep(l))?;
+        let names = [format!("{key}:"), format!("\"{key}\":"), format!("'{key}':")];
+        let at = lines.iter().position(|l| deep(l) == level && names.iter().any(|n| l.trim_start().starts_with(n.as_str())))?;
+        let same = lines[at].split_once(':').map(|(_, rest)| rest.trim()).unwrap_or("");
+        // (a list may stand as deep as its key)
+        let below = lines[at + 1..].iter().take_while(|l| deep(l) > level || deep(l) == level && l.trim_start().starts_with("- "));
+        text = std::iter::once(same).chain(below.copied()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+    }
+    Some(text)
+}
+
+/// Whether the list below these keys names `item`.
+fn listed(yaml: &str, keys: &[&str], item: &str) -> bool {
+    let words = section(yaml, keys).unwrap_or_default();
+    words.split(['\n', ',', '[', ']']).map(|w| w.trim().trim_start_matches("- ").trim().trim_matches(['"', '\''])).any(|w| w == item)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hermes_settings_are_read_without_a_yaml_parser() {
+        let yaml = "# mine\nmodel: x\nplugins:\n  disabled: [a]\n  enabled:\n  - calc\n  - 'state' \nmcp_servers:\n  db:\n    command: /x/state\n  state:\n    command: /opt/state\n    args:\n    - mcp\n    - hermes\n  zed: {}\n";
+        assert!(listed(yaml, &["plugins", "enabled"], "state") && !listed(yaml, &["plugins", "disabled"], "state"));
+        assert!(listed("plugins: \n    enabled: [\"state\", b]\n", &["plugins", "enabled"], "state"));
+        assert!(!listed("plugins:\n  enabled: []\nstate: 1\n", &["plugins", "enabled"], "state"));
+        assert_eq!(section(yaml, &["mcp_servers", "state"]).as_deref(), Some("    command: /opt/state\n    args:\n    - mcp\n    - hermes"));
+        assert!(section(yaml, &["mcp_servers", "other"]).is_none() && section("", &["a"]).is_none());
+    }
 }

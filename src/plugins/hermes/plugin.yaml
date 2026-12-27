@@ -1,0 +1,12 @@
+# State (https://github.com/one-state/state). Written by `state up`, taken out by `state down --unwire`.
+name: state
+version: 1.0.0
+description: What Hermes does goes to the State daemon on this machine, and news of the other agents comes back
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
+  - transform_tool_result
+  - on_session_end
+  - on_session_finalize
+  - subagent_start
+  - subagent_stop

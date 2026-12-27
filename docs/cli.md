@@ -13,7 +13,8 @@ does not know stops it before it does anything.
 The one command to start: runs the daemon in the background (a login service on macOS and Linux;
 `--no-service` for a plain background process), wires every agent it finds on this machine
 globally (Claude Code and Codex: hooks + MCP `state`, plus `state-operator` for your own
-Claude Code or Codex, unless `--no-operator`; Antigravity and Grok Build: hooks + MCP), scans the repository in the current folder and prints what it
+Claude Code or Codex, unless `--no-operator`; Antigravity, Grok Build, Gemini CLI and Copilot CLI: hooks + MCP; OpenCode, Pi
+and Hermes: a plugin of State's + MCP), scans the repository in the current folder and prints what it
 sees. With `URL` it first connects this machine to a workspace on that server (`state login`, or
 `state join` for a link with `#token=`) and shares the current repository with it; `--all` shares
 every repository. It prints where this repository goes and every workspace with its repositories.
@@ -23,11 +24,12 @@ and each file gets a `.before-state` copy the first time. A file that is not pla
 alone, and `state up` says that this agent has no hooks.
 
 In a terminal it also asks, once, whether the agents may call State's tools without asking you, and
-on a yes adds that rule to the settings of Claude Code and of Antigravity's CLI
+on a yes writes that to the settings of Claude Code, Antigravity's CLI and Gemini CLI
 ([which rule, and where](agents.md#may-the-agents-call-states-tools)). A script is not asked and
 nothing changes.
 
-Where `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names another settings folder in your shell, that folder is
+Where `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR` or
+`HERMES_HOME` names another settings folder in your shell, that folder is
 wired, and the usual one (`~/.claude`, `~/.codex`) too if it is there: agents started from a desktop
 read that one. It is remembered, so `state up` and `state down --unwire` from any other shell reach it too. After State was installed in another place, `state up` puts the hooks and MCP
 servers right; an MCP server with settings of your own it leaves to you, and says so.
@@ -42,6 +44,13 @@ Is it working: whether the daemon runs and is this build, which agents are wired
 missing, whether they may call State's tools, and which agents it has heard from, the last one and when. Exits with 1 when it does not run. A line `WATCHING` says that the system
 does not let the daemon watch all your worktrees, and which limit to raise (on Linux all your
 programs share `fs.inotify.max_user_instances` and `max_user_watches`, and editors take many).
+
+### `state update [--no-operator]`
+
+Installs the latest release in place of this one, checked against the release's `SHA256SUMS`, and runs `state up` with it
+if State runs now. When this is the latest release already, it changes nothing. `STATE_VERSION=v0.7.0 state update` installs that
+release. A daemon that runs without a login service stays without one; give `--no-operator` again if you gave it to
+`state up`. A State you built from source is left alone: build it again.
 
 ### `state down [--unwire]`
 
@@ -122,7 +131,8 @@ codex mcp add state -- state mcp codex
 
 ### `state hook KIND` and `state-hook KIND`
 
-The hook command, for `claude`, `codex`, `antigravity` and `grok`: reads the hook payload on stdin and
+The hook command, for `claude`, `codex`, `antigravity`, `grok`, `gemini`, `copilot`, `opencode`, `pi` and
+`hermes` (the last three call it from State's plugin): reads the hook payload on stdin and
 prints what the agent should see. `state install` uses `state-hook`, which starts in about a
 millisecond; both talk to `$STATE_URL` (default `http://127.0.0.1:7777`). With an `https://` URL,
 `state-hook` hands over to `state hook`. A daemon that is down or slow never blocks the agent.

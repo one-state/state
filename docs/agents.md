@@ -28,14 +28,15 @@ Subagents are agents of their own, with their own plan, tasks and messages. They
 
 ### May the agents call State's tools?
 
-Claude Code and Antigravity ask you before every call of an MCP tool, and refuse it where nobody can answer (`claude -p`, `agy -p`). Hooks need no permission, so news still comes, but such an agent cannot take a task, record a decision or write to another agent.
+Claude Code, Antigravity and Gemini CLI ask you before every call of an MCP tool, and refuse it where nobody can answer (`claude -p`, `agy -p`, `gemini -p`). Hooks need no permission, so news still comes, but such an agent cannot take a task, record a decision or write to another agent.
 
 Run in a terminal, `state up` asks you once whether to allow State's tools, and on a yes adds one rule to the program's own settings:
 
-| Program | Rule in `permissions.allow` | File |
+| Program | What allows them | File |
 |---|---|---|
-| Claude Code | `mcp__state__*` | `~/.claude/settings.json` |
-| Antigravity's CLI | `mcp(state/*)` | `~/.gemini/antigravity-cli/settings.json` |
+| Claude Code | `mcp__state__*` in `permissions.allow` | `~/.claude/settings.json` |
+| Antigravity's CLI | `mcp(state/*)` in `permissions.allow` | `~/.gemini/antigravity-cli/settings.json` |
+| Gemini CLI | `"trust": true` in `mcpServers.state` | `~/.gemini/settings.json` |
 
 A rule in `deny` or `ask` that covers every MCP server (`mcp__*`, `mcp(*)`) stands before any rule that allows. `state up` then names it and asks whether to take it out; Enter leaves it. A script, or an agent that runs `state up`, is not asked: nothing changes, and the output says what is missing. `state status` says it too. `state down --unwire` takes the rule out and puts back what was taken out for it.
 
@@ -86,10 +87,62 @@ server to `~/.cursor/mcp.json`, both as agent kind `grok`.
 
 ## Gemini CLI
 
-Gemini CLI joins through MCP (`state mcp gemini` in its MCP settings). State has no hooks for it
-yet: it is told what concerns it in tool replies, and pause and freeze reach it as messages
-rather than blocks. Antigravity, which also keeps its settings under `~/.gemini`, has hooks (see
-above).
+`state up` adds hooks and the MCP server to `~/.gemini/settings.json` (under `GEMINI_CLI_HOME`, where
+that is set). Antigravity, which also keeps its settings under `~/.gemini`, has files of its own there.
+
+- `SessionStart` brings the briefing, `BeforeAgent` records the goal and brings news, `AfterTool`
+  records reads, edits and commands and brings news.
+- `BeforeTool` answers `{"decision": "deny"}` with the reason where a pause, a freeze or another's
+  lock holds the agent. News is not shown there, so it waits for the next `AfterTool`.
+- Gemini CLI asks before every call of State's tools until the server is trusted: see
+  [above](#may-the-agents-call-states-tools).
+
+## GitHub Copilot CLI
+
+`state up` writes hooks of its own to `~/.copilot/hooks/state.json` and adds the MCP server to
+`~/.copilot/mcp-config.json` (`COPILOT_HOME` names another folder).
+
+- The session start and the answer to a tool call bring news. Copilot does not show the model what a
+  hook says to a prompt, so what comes up there arrives with the next tool call.
+- `PreToolUse` refuses a call where a pause, a freeze or another's lock holds the agent.
+- A subagent is an agent of its own and belongs to its session: a lock is the whole session's.
+- Where nobody can answer (`copilot -p`), allow State's tools: `copilot --allow-tool=state -p "…"`.
+
+## OpenCode
+
+OpenCode loads plugins instead of calling hook commands. `state up` writes one,
+`~/.config/opencode/plugins/state.js` (under `XDG_CONFIG_HOME`, where that is set), which hands each
+step to `state-hook` and adds the MCP server `state` by itself. Your `opencode.json` stays untouched.
+One plugin serves OpenCode 1 and 2.
+
+- News comes with your prompt and at the end of a tool's result.
+- A write that a pause, a freeze or another's lock holds back fails with the reason.
+- A subagent's session belongs to the session it works for.
+
+## Pi
+
+`state up` writes the extension `~/.pi/agent/extensions/state.js` and adds the MCP server to
+`~/.pi/agent/mcp.json` (`PI_CODING_AGENT_DIR` names another folder). News comes with your prompt and at
+the end of a tool's result; a call that a pause, a freeze or another's lock holds back is refused with
+the reason.
+
+## Hermes
+
+`state up` writes the plugin `~/.hermes/plugins/state` (`HERMES_HOME` names another folder) and has
+Hermes switch it on and add the MCP server. Where `hermes` is not on your `PATH`, `state up` prints the
+two commands to run instead:
+
+```bash
+hermes plugins enable state
+```
+
+```bash
+hermes mcp add state --command "$(which state)" --args mcp hermes
+```
+
+News comes with your prompt and in the result of a tool (`news_from_state`, where the result is JSON).
+A call that a pause, a freeze or another's lock holds back is refused with the reason. A child that
+Hermes delegates to is an agent of its own and belongs to the session it works for.
 
 ## Other MCP clients
 
@@ -129,7 +182,7 @@ Create tokens on the server with `state cloud token <workspace> <name> agent`. S
 
 | Way | When it applies |
 |---|---|
-| Hooks | The agent runs with hooks (Claude Code, Codex, Antigravity, Grok Build). News is added to its context on session start, on each prompt and after or before tool calls. |
+| Hooks | The agent runs with hooks or with State's plugin (Claude Code, Codex, Antigravity, Grok Build, Gemini CLI, Copilot CLI, OpenCode, Pi, Hermes). News is added to its context on session start, on each prompt and after or before tool calls. |
 | Any MCP reply | The agent has no hooks, or ignores them. Every reply from a `state_*` tool carries fresh news (for an agent with hooks, only what is urgent or about the files the call names), except `state_sync`, `state_overview` and `state_report`, which return it themselves. |
 | Channels | Claude Code only, opt-in. News is pushed into the running session without waiting for a tool call. |
 | Wake | The agent is quiet or finished. A human or supervisor starts it again with a message. |
@@ -140,7 +193,7 @@ State adds news to the agent's context as `additionalContext`. At most 6 items c
 
 A session that starts while no other agent works in its repository hears just that. It is asked to leave decisions and facts for those that come later, and to claim what other repositories use too, but for no plans and no call of `state_sync`. If agents that are gone left work of the last day on branches that nobody merged, one line names these branches, whose they are and their files. Files that finished sessions changed on several branches are counted for it, not listed; other open problems it is told. Once another session does something there, the next step of the first says who that is and what to do from then on. Its own subagents, sessions in other repositories and sessions that ended are no company; one that waits for its human is.
 
-News about a file goes with a step on that file, the first within ten minutes; more of it waits, because the agent knows by then that the file is busy. That something is wrong does not wait for that: when an API that its code uses was changed or removed, the agent hears it at its next step on one of the two files, once for each change. It also hears it when it runs its code or tests, or commits. A commit (or `git add`) brings what else is held about the agent's files and asks something, and messages to everyone; it is never refused or delayed for that. Two things stay held there: that others change a file too, if the agent knows this of one of its files, and for two minutes that its file does not match yet a change it has heard of. Every agent reads what is said at a call with the result of the call, so what State learns between the last test run and the commit is read just after the commit. Antigravity and Grok Build get nothing before a call: for them it is the answer to the commit. An Antigravity that does not send a command's output to its hooks (see [above](#antigravity)) hears of all this only what is `[act]` and messages two minutes old, at its next model call; the rest waits for the digest.
+News about a file goes with a step on that file, the first within ten minutes; more of it waits, because the agent knows by then that the file is busy. That something is wrong does not wait for that: when an API that its code uses was changed or removed, the agent hears it at its next step on one of the two files, once for each change. It also hears it when it runs its code or tests, or commits. A commit (or `git add`) brings what else is held about the agent's files and asks something, and messages to everyone; it is never refused or delayed for that. Two things stay held there: that others change a file too, if the agent knows this of one of its files, and for two minutes that its file does not match yet a change it has heard of. Every agent reads what is said at a call with the result of the call, so what State learns between the last test run and the commit is read just after the commit. Only Claude Code and Codex get something before a call: for all others it is the answer to the commit. An Antigravity that does not send a command's output to its hooks (see [above](#antigravity)) hears of all this only what is `[act]` and messages two minutes old, at its next model call; the rest waits for the digest.
 
 What a finished session left counts without it. When an agent says that it will change a file (`state_intend`), or changes it, and a session that ended within the last day has a change of the same file in another copy that is not merged, it is told so once, with the command that shows the change. An agent that already plans to change the file hears it when the other session ends.
 

@@ -168,8 +168,11 @@ fn install_leaves_what_it_cannot_read_and_says_so() {
 
 /// The command in a terminal of its own, with these keys typed.
 fn typed(h: &Home, args: &[&str], keys: &str, env: &[(&str, &str)]) -> String {
+    typed_to(h, env!("CARGO_BIN_EXE_state"), args, keys, env)
+}
+
+fn typed_to(h: &Home, state: &str, args: &[&str], keys: &str, env: &[(&str, &str)]) -> String {
     use std::io::Write;
-    let state = env!("CARGO_BIN_EXE_state");
     let mut c = h.cmd(&[]);
     let mut script = Command::new("/usr/bin/script");
     if cfg!(target_os = "macos") {
@@ -370,6 +373,10 @@ fn a_hook_lets_the_agent_go_on_when_no_daemon_answers() {
         ("antigravity", r#"{"hookEventName": "PreToolUse"}"#, r#"{"decision":"allow"}"#),
         ("antigravity", r#"{"hookEventName": "Stop"}"#, "{}"),
         ("claude", r#"{"hook_event_name": "PreToolUse"}"#, ""),
+        // (these take silence for a yes)
+        ("gemini", r#"{"hook_event_name": "BeforeTool"}"#, ""),
+        ("copilot", r#"{"hook_event_name": "PreToolUse"}"#, ""),
+        ("hermes", r#"{"hook_event_name": "PreToolUse"}"#, ""),
     ] {
         for off in [false, true] {
             assert_eq!(hook(env!("CARGO_BIN_EXE_state-hook"), &[kind], payload, off), answer, "state-hook {kind} {payload}");
@@ -1019,6 +1026,92 @@ fn the_installer_installs_the_release_asked_for() {
     assert!(rc == 0 && h.read(".local/bin/state").contains("the build of the server"), "{out}{err}");
 }
 
+/// GitHub as `curl` sees it, with v99.0.0 as the latest release. Its `state` only notes what it is asked.
+fn with_a_newer_release(h: &Home) {
+    h.write("bin/curl", "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift;; http*) url=$1;; esac; shift; done\necho \"$url\" >> \"$HOME/fetched\"\ncase \"$url\" in */releases/latest) echo https://github.com/one-state/state/releases/tag/$(cat \"$HOME/latest\");; */releases/*) cp \"$HOME/rel/${url##*/}\" \"$out\";; *) exit 22;; esac\n");
+    std::fs::set_permissions(h.dir.join("bin/curl"), PermissionsExt::from_mode(0o755)).unwrap();
+    h.write("latest", "v99.0.0");
+    for b in ["state", "state-hook"] {
+        h.write(&format!("rel/{b}"), &format!("#!/bin/sh\necho \"new {b} $*\" | tee -a \"$HOME/asked\"\n"));
+    }
+    let pack = "for p in darwin-arm64 darwin-x86_64 linux-x86_64 linux-arm64; do tar -czf state-$p.tar.gz state state-hook; done; (sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz) > SHA256SUMS";
+    assert!(Command::new("sh").args(["-c", pack]).current_dir(h.dir.join("rel")).status().unwrap().success());
+}
+
+/// Who installs in a terminal can go on with `state up` at once. A pipe, an agent and a no are only told how.
+#[test]
+fn the_installer_offers_to_start_state() {
+    let h = Home::new("installer-asks");
+    with_a_newer_release(&h);
+    // (as the docs give it: the script itself comes through stdin)
+    h.write("piped.sh", &format!("cat '{}/web/install.sh' | sh\n", env!("CARGO_MANIFEST_DIR")));
+    let run = |keys: &str, env: &[(&str, &str)]| {
+        let _ = std::fs::remove_file(h.dir.join("asked"));
+        (typed_to(&h, "/bin/sh", &["piped.sh"], keys, env), h.read("asked"))
+    };
+    for yes in ["\n", "y\n"] {
+        let (out, asked) = run(yes, &[]);
+        assert!(out.contains("Run it now?") && asked == "new state up\n", "{yes:?}: {out}\n{asked}");
+    }
+    let (out, asked) = run("n\n", &[]);
+    assert!(out.contains("Run it now?") && out.contains("Next:") && asked.is_empty(), "{out}\n{asked}");
+    let (out, asked) = run("", &[("CLAUDECODE", "1")]);
+    assert!(!out.contains("Run it now?") && out.contains("Next:") && asked.is_empty(), "{out}\n{asked}");
+    let mut c = Command::new("/bin/sh");
+    let (rc, out, err) = said(c.arg("piped.sh").current_dir(&h.dir).env_clear().envs(h.cmd(&[]).get_envs().filter_map(|(k, v)| Some((k, v?)))).output().unwrap());
+    assert!(rc == 0 && !out.contains("Run it now?") && out.contains("Next:") && h.read("asked").is_empty(), "{out}{err}");
+}
+
+/// `state update` puts the latest release where this one is and starts it the way State ran.
+#[test]
+fn update_installs_the_latest_release_and_restarts_state() {
+    let h = Home::new("update");
+    with_a_newer_release(&h);
+    std::fs::create_dir_all(h.dir.join("own")).unwrap();
+    let installed = h.dir.join("own/state");
+    let run = |args: &[&str], version: Option<&str>| {
+        let mut c = Command::new(&installed);
+        c.args(args).current_dir(&h.dir).env_clear().envs(h.cmd(&[]).get_envs().filter_map(|(k, v)| Some((k, v?)))).envs(version.map(|v| ("STATE_VERSION", v)));
+        said(c.output().unwrap())
+    };
+    let old = || !std::fs::read(&installed).unwrap().starts_with(b"#!");
+    copy_of_state(&installed);
+
+    // nothing newer, and no answer: nothing is touched
+    h.write("latest", concat!("v", env!("CARGO_PKG_VERSION")));
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 0 && out.contains("is the latest release") && old(), "{out}{err}");
+    h.write("latest", "nothing");
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 1 && err.contains("Nothing was changed") && old(), "{out}{err}");
+    h.write("latest", "v99.0.0");
+
+    // a download that is not what the release says is not installed
+    let sums = h.read("rel/SHA256SUMS");
+    h.write("rel/SHA256SUMS", &sums.lines().map(|l| format!("{}{}\n", "0".repeat(64), &l[64..])).collect::<String>());
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 1 && err.contains("checksum mismatch") && old(), "{out}{err}");
+    h.write("rel/SHA256SUMS", &sums);
+
+    // State does not run: it is not started either
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 0 && !old() && out.contains("Start it: state up") && !h.read("asked").contains("new state"), "{out}{err}");
+    assert!(h.read("own/state-hook").contains("new state-hook") && !h.dir.join(".local/bin/state").exists());
+
+    // it runs, without a login service: so does the new one. A release can be named
+    std::fs::remove_file(&installed).unwrap();
+    copy_of_state(&installed);
+    let (rc, out, err) = run(&["up", "--no-service"], None);
+    assert_eq!(rc, 0, "{out}{err}");
+    let (rc, out, err) = run(&["update", "--no-operator"], Some("v0.1.0"));
+    assert!(rc == 0 && out.contains("→ 0.1.0") && h.read("asked").contains("new state up --no-operator --no-service\n"), "{out}{err}");
+    assert!(h.read("fetched").contains("/releases/download/v0.1.0/state-"), "{}", h.read("fetched"));
+
+    // cargo's own folder is not a place to install to
+    let (rc, _, err) = h.run(&["update"]);
+    assert!(rc == 1 && err.contains("built from source"), "{err}");
+}
+
 /// `STATE_UPSTREAM` in the daemon's environment (docs/configuration.md says how a login service gets
 /// it) is not in config.json: that is no reason to call the daemon outdated and restart it every time.
 #[test]
@@ -1144,6 +1237,10 @@ fn unwire_leaves_every_config_as_it_was() {
         (".cursor/hooks.json", "{\"version\": 1, \"hooks\": {\"stop\": [{\"command\": \"./x\"}]}}\n"),
         (".gemini/config/hooks.json", "{\"mine\": {\"Stop\": []}}\n"),
         (".gemini/config/mcp_config.json", "{\"mcpServers\": {\"db\": {\"command\": \"db\"}}}\n"),
+        (".gemini/settings.json", "{\"hooks\": {\"AfterTool\": [{\"matcher\": \"x\", \"hooks\": [{\"type\": \"command\", \"command\": \"./x\"}]}]}}\n"),
+        (".pi/agent/mcp.json", "{\"mcpServers\": {\"db\": {\"command\": \"db\"}}}\n"),
+        (".config/opencode/opencode.jsonc", "{ // mine\n  \"model\": \"x\"\n}\n"),
+        (".hermes/config.yaml", "model: x\n"),
     ];
     theirs.iter().for_each(|(f, t)| h.write(f, t));
     let old = h.dir.join("old/state");
@@ -1155,6 +1252,157 @@ fn unwire_leaves_every_config_as_it_was() {
     assert_eq!(h.run(&["down", "--unwire"]).0, 0);
     for (f, t) in theirs {
         assert_eq!(h.read(f), t, "{f}");
+    }
+}
+
+/// A `hermes` that keeps its settings as the real one does: `plugins enable`, `mcp add`, `mcp remove`.
+const HERMES: &str = r#"#!/bin/sh
+echo hermes "$@" >> "$HOME/asked"
+c="${HERMES_HOME:-$HOME/.hermes}/config.yaml"
+case "$1 $2" in
+  "plugins enable") printf 'plugins:\n  enabled:\n  - %s\n' "$3" >> "$c" ;;
+  "plugins disable") grep -v -e '^plugins:' -e '^  enabled:' -e '^  - state' "$c" > "$c.new"; mv "$c.new" "$c" ;;
+  "mcp add") read -r yes; [ -n "$yes" ] && printf 'mcp_servers:\n  %s:\n    command: %s\n    args:\n    - mcp\n    - hermes\n' "$3" "$5" >> "$c" ;;
+  "mcp remove") read -r yes; [ -n "$yes" ] && sed '/^mcp_servers:/,$d' "$c" > "$c.new" && mv "$c.new" "$c" ;;
+esac
+"#;
+
+fn program(h: &Home, name: &str, text: &str) {
+    h.write(&format!("bin/{name}"), text);
+    std::fs::set_permissions(h.dir.join("bin").join(name), PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// A machine with all five of the agents State came to know after the first four.
+fn with_five_more(name: &str) -> Home {
+    let h = Home::new(name);
+    ["gemini", "copilot", "opencode", "pi"].iter().for_each(|a| program(&h, a, "#!/bin/sh\n"));
+    program(&h, "hermes", HERMES);
+    h.write(".hermes/config.yaml", "model: x\n");
+    h
+}
+
+#[test]
+fn up_wires_every_agent_and_unwire_takes_it_out() {
+    let h = with_five_more("five");
+    let before = files(&h.dir.join(".hermes"));
+    let (rc, out, err) = h.run(&["up", "--no-service"]);
+    assert_eq!(rc, 0, "{out}{err}");
+    for name in ["Gemini CLI", "Copilot CLI", "OpenCode", "Pi", "Hermes"] {
+        let line = out.lines().find(|l| l.contains(&format!("{name}  "))).unwrap_or_else(|| panic!("{name} is not there:\n{out}"));
+        assert!(line.contains("hooks") && line.contains("MCP") && !line.contains("NO HOOKS"), "{line}");
+    }
+    let gemini = h.json(".gemini/settings.json");
+    assert!(gemini["hooks"]["BeforeTool"][0]["hooks"][0]["command"].as_str().unwrap().ends_with("state-hook' gemini"), "{gemini}");
+    assert_eq!((&gemini["hooks"]["BeforeTool"][0]["hooks"][0]["timeout"], &gemini["mcpServers"]["state"]["args"]), (&json!(3000), &json!(["mcp", "gemini"])));
+    assert!(gemini["mcpServers"]["state"]["trust"].is_null() && out.contains("gemini -p"), "nobody was asked:\n{out}");
+    assert_eq!(h.json(".copilot/mcp-config.json")["mcpServers"]["state"]["tools"], json!(["*"]));
+    assert!(h.json(".copilot/hooks/state.json")["hooks"]["PreToolUse"][0]["command"].as_str().unwrap().ends_with("state-hook' copilot"));
+    assert_eq!(h.json(".pi/agent/mcp.json")["mcpServers"]["state"]["args"], json!(["mcp", "pi"]));
+    assert!(h.read(".hermes/config.yaml").contains("- state") && h.read(".hermes/config.yaml").contains("- hermes"));
+    // again: nothing is asked for or written twice
+    let (asked, now) = (h.read("asked"), [".gemini", ".copilot", ".pi", ".hermes", ".config"].map(|d| files(&h.dir.join(d))));
+    assert_eq!(h.run(&["up", "--no-service"]).0, 0);
+    assert_eq!(h.read("asked").matches("hermes").count(), asked.matches("hermes").count());
+    assert!(now == [".gemini", ".copilot", ".pi", ".hermes", ".config"].map(|d| files(&h.dir.join(d))));
+    let (_, out, _) = h.run(&["down", "--unwire"]);
+    assert!(files(&h.dir.join(".hermes")).iter().filter(|(p, _)| !p.ends_with("plugins")).eq(before.iter()), "{out}");
+    for f in [".copilot/hooks/state.json", ".config/opencode/plugins/state.js", ".pi/agent/extensions/state.js"] {
+        assert!(!h.dir.join(f).exists(), "{f}");
+    }
+    for f in [".gemini/settings.json", ".copilot/mcp-config.json", ".pi/agent/mcp.json"] {
+        assert!(!h.read(f).contains("state"), "{f}: {}", h.read(f));
+    }
+}
+
+#[test]
+fn gemini_trusts_states_tools_when_its_person_says_so() {
+    let h = with_five_more("trust");
+    let out = typed(&h, &["up", "--no-service"], "n\n\nn\n", &[]);
+    assert!(out.contains("Gemini CLI asks you before every call"), "{out}");
+    let trust = |h: &Home| h.json(".gemini/settings.json")["mcpServers"]["state"]["trust"].clone();
+    // (the third question is Gemini's)
+    assert_eq!(trust(&h), Value::Null);
+    let h = with_five_more("trust-yes");
+    let out = typed(&h, &["up", "--no-service"], "\n\n\n", &[]);
+    assert!(out.contains("Gemini CLI: State's tools are allowed.") && trust(&h) == true, "{out}");
+    assert!(!h.run(&["status"]).1.contains("gemini -p"));
+    h.run(&["down", "--unwire"]);
+    assert!(!h.read(".gemini/settings.json").contains("trust"));
+}
+
+/// A plugin of somebody else's under State's name is not touched, and nothing is claimed.
+#[test]
+fn a_plugin_of_the_same_name_is_left() {
+    let h = with_five_more("foreign-plugin");
+    let theirs = [(".config/opencode/plugins/state.js", "export default {}\n"), (".hermes/plugins/state/plugin.yaml", "name: state\n"), (".copilot/hooks/state.json", "{\"version\": 1, \"hooks\": {\"Stop\": [{\"type\": \"command\", \"command\": \"./x\"}]}}")];
+    theirs.iter().for_each(|(f, t)| h.write(f, t));
+    let (_, out, _) = h.run(&["up", "--no-service"]);
+    assert_eq!(out.matches("NO HOOKS").count(), 3, "{out}");
+    assert!(!h.read("asked").contains("plugins enable"));
+    h.run(&["down", "--unwire"]);
+    theirs.iter().for_each(|(f, t)| assert_eq!(h.read(f), *t, "{f}"));
+}
+
+/// State's plugins as their agents run them (`tests/hosts`), against a daemon.
+#[test]
+fn the_plugins_carry_news_and_refusals() {
+    let h = with_five_more("hosts");
+    let repo = repository(&h, "shop");
+    assert_eq!(h.run(&["up", "--no-service"]).0, 0);
+    let rpc = |method: &str, params: Value| -> Value {
+        let (rc, out, err) = h.run(&["rpc", method, &params.to_string()]);
+        assert_eq!(rc, 0, "{method}: {out}{err}");
+        serde_json::from_str(&out).unwrap()
+    };
+    let locked = repo.join("migrations/0002_z.sql");
+    rpc("claim.acquire", json!({"kind": "codex", "cwd": repo, "resources": ["migrations/0002_z.sql"], "reason": "mine"}));
+    rpc("decision.record", json!({"kind": "codex", "cwd": repo, "title": "Tenants are called orgs", "rationale": "billing"}));
+    let hosts = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/hosts");
+    let run = |with: &str, host: &str, plugin: &str| -> Option<Value> {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let mut c = Command::new("/usr/bin/env");
+        c.env_clear().env("HOME", &h.dir).env("PATH", path).env("STATE_ADDR", format!("127.0.0.1:{}", h.port)).current_dir(&repo);
+        let (rc, out, err) = said(c.arg(with).arg(hosts.join(host)).args([&h.dir.join(plugin), &repo, &locked]).output().unwrap());
+        if rc == 127 {
+            assert!(std::env::var_os("CI").is_none(), "no {with} to run {host} with");
+            eprintln!("SKIPPED: {host} needs {with}");
+            return None;
+        }
+        assert_eq!(rc, 0, "{host}: {out}{err}");
+        Some(serde_json::from_str(out.lines().last().unwrap_or("")).unwrap_or_else(|e| panic!("{host}: {e}\n{out}{err}")))
+    };
+    let agents = |kind: &str| -> Vec<Value> { rpc("state.snapshot", json!({}))["agents"].as_array().unwrap().iter().filter(|a| a["kind"] == kind).cloned().collect() };
+    let has = |v: &Value, words: &str| v.as_str().is_some_and(|s| s.contains(words));
+
+    if let Some(said) = run("node", "opencode.mjs", ".config/opencode/plugins/state.js") {
+        let (one, two) = (&said["one"], &said["two"]);
+        assert!(one["mcp"]["mine"].is_object() && one["mcp"]["state"]["command"][1] == "mcp", "{one}");
+        assert!(has(&one["first"]["text"], "called orgs") && one["first"]["last"]["synthetic"] == true && one["first"]["last"]["messageID"] == "msg_1", "{one}");
+        assert!(has(&one["first"]["last"]["id"], "prt_1") && has(&one["refused"], "is locked by codex"), "{one}");
+        assert!(has(&one["shell"]["output"], "a.ts") && has(&one["sub"], "called orgs"), "{one}");
+        assert!(two["server"]["command"][1] == "mcp" && two["prompt"] == "Write the docs" && two["synthetic"][0]["resume"] == false, "{two}");
+        assert!(has(&two["synthetic"][0]["text"], "called orgs") && has(&two["refused"], "is locked by codex") && two["inScript"] == "a.ts", "{two}");
+        let all = agents("opencode");
+        assert_eq!(all.len(), 3, "a session of each version and one subagent: {all:?}");
+        assert!(all.iter().any(|a| a["session"] == "lead/sub" && a["status"] == "ended") && all.iter().any(|a| a["session"] == "lead" && a["status"] == "idle") && all.iter().any(|a| a["session"] == "two" && a["status"] == "ended"), "{all:?}");
+    }
+    if let Some(said) = run("node", "pi.mjs", ".pi/agent/extensions/state.js") {
+        assert!(has(&said["first"]["message"]["content"], "called orgs") && said["first"]["message"]["display"] == false, "{said}");
+        assert!(said["refused"]["block"] == true && has(&said["refused"]["reason"], "is locked by codex") && said["free"].is_null() && said["nested"].is_null(), "{said}");
+        assert!(agents("pi").iter().all(|a| a["session"] == "pi-1" && a["status"] == "ended") && agents("pi").len() == 1);
+    }
+    if let Some(said) = run("python3", "hermes.py", ".hermes/plugins/state/__init__.py") {
+        assert!(said["fork"].is_null() && has(&said["first"]["context"], "called orgs") && has(&said["sub"]["context"], "called orgs"), "{said}");
+        assert!(said["refused"]["action"] == "block" && has(&said["refused"]["message"], "is locked by codex") && said["free"].is_null(), "{said}");
+        let all = agents("hermes");
+        assert!(all.len() == 2 && all.iter().all(|a| a["status"] == "ended"), "{all:?}");
+    }
+    // without a daemon every one of them works on
+    assert_eq!(h.run(&["down"]).0, 0);
+    for (with, host, plugin) in [("node", "opencode.mjs", ".config/opencode/plugins/state.js"), ("node", "pi.mjs", ".pi/agent/extensions/state.js"), ("python3", "hermes.py", ".hermes/plugins/state/__init__.py")] {
+        if let Some(said) = run(with, host, plugin) {
+            assert!(!said.to_string().contains("[state]"), "{host}: {said}");
+        }
     }
 }
 

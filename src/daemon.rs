@@ -72,6 +72,11 @@ impl Health {
         }
     }
 
+    /// A background process of `state up --no-service`.
+    pub fn without_service(&self) -> bool {
+        self.started_by() == "up"
+    }
+
     /// Started by a person: theirs to stop.
     pub fn by_hand(&self) -> bool {
         self.started_by().is_empty()
