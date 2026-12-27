@@ -113,9 +113,9 @@ rm -rf ~/.state
 
 `~/.state` holds the event log, snapshots and wake logs. If you set `STATE_DIR`, remove that folder too.
 
-`state down --unwire` removes the login service and State's entries in `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`, `~/.cursor/mcp.json`, `~/.gemini/config/hooks.json` and `~/.gemini/config/mcp_config.json`, and the MCP servers `state` and `state-operator` of Claude Code and Codex. It prints what it removed and what is left to you. The `.before-state` copies beside those files, from before State first changed them, stay: delete them when you like.
+`state down --unwire` removes the login service and State's entries in `~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`, `~/.cursor/mcp.json`, `~/.gemini/config/hooks.json` and `~/.gemini/config/mcp_config.json`, and the MCP servers `state` and `state-operator` of Claude Code and Codex. It also takes out the rule that allows State's tools, if you said yes to it in `state up`. It prints what it removed and what is left to you. The `.before-state` copies beside those files, from before State first changed them, stay: delete them when you like.
 
-Repositories you wired with `state install` keep their files: the hooks in `.claude/settings.json`, the `state` entry in `.mcp.json` and `.codex/hooks.json`. Remove those by hand.
+Repositories you wired with `state install` keep their files: the hooks in `.claude/settings.json`, the `state` entry in `.mcp.json`, `.codex/hooks.json`, and the `state` entries in `.agents/hooks.json` and `.agents/mcp_config.json`. Remove those by hand.
 
 Do this before you delete the binaries. While the daemon is stopped, hooks do nothing; with the binary gone, the shell that runs them reports "not found" on every step.
 
