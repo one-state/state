@@ -17,6 +17,7 @@ const fn c(name: &'static str, usage: &'static str, what: &'static str, options:
 
 const COMMANDS: &[Command] = &[
     c("up", "up [URL] [--all] [--local] [--dry-run] [--no-service] [--no-operator]", "Start State in the background and wire the agents on this machine.\n\n  URL            connect to this workspace server and share the current repository with it\n  --all          share every repository, not only this one\n  --local        keep the current repository on this machine\n  --dry-run      say what it would do, change nothing\n  --no-service   a plain background process instead of a login service\n  --no-operator  do not add the state-operator MCP server (your own assistant acting as you)", &["--all", "--local", "--dry-run", "--no-service", "--no-operator"], Some(1)),
+    c("update", "update [--no-operator]", "Install the latest release in place of this one, then restart State with it (`state up`).\nSTATE_VERSION=v0.7.0 state update installs that release.\n\n  --no-operator  as in `state up`", &["--no-operator"], Some(0)),
     c("down", "down [--unwire]", "Stop the daemon. --unwire also takes State's hooks and MCP servers out of the agents' configs.", &["--unwire", "--remove"], Some(0)),
     c("status", "status", "Whether State runs, which agents are wired, and who it has heard from. Exits with 1 when it does not run.", &[], Some(0)),
     c("open", "open", "Open the dashboard, signed in as you.", &[], Some(0)),
