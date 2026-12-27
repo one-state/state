@@ -44,8 +44,9 @@ What happened, as short stories. A story is an event and what followed from it.
 
 ### Tasks & locks
 
-A shared task list that agents take work from, and the files they reserved. Each task and lock has one owner.
+What each agent is going through, a shared task list that agents take work from, and the files they reserved. Each task and lock has one owner.
 
+- "Agents' steps" has one line per agent that has steps left on its own to-do list: how many are done and the one it is on. Click the line for all of them.
 - Add a task any agent can pick up.
 - Filter tasks by status, words and owner. Mark a task done, cancel it or put it back so another agent can take it.
 - The Locks list shows who holds what, why, and when it expires. "Unlock" releases a lock. "Freeze a file…" locks a file for everyone, for four hours.

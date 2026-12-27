@@ -4,7 +4,7 @@
 
 use crate::engine::lease_ms;
 use crate::model::*;
-use crate::overlap::{folder_gone, overlap_stands};
+use crate::overlap::{folder_gone, only_planned, overlap_stands, took_it_over};
 use crate::reactor::{given_back, is_operator, notify};
 use crate::settings::number;
 use crate::words::quote;
@@ -83,11 +83,16 @@ fn settled_problems(s: &State, now: Ms, out: &mut Vec<Body>) {
             settle(c, "At most one copy of this file, and one session in it, still has a change.");
         }
     }
-    // a dependency on a changed API whose own copy was removed: nothing is left to adapt
+    // a dependency on a changed API whose own copy was removed, or was only planned: nothing is left
+    // to adapt
     for c in open("dependency") {
         let (Some(user), Some(file)) = (c.agents.get(1), c.resources.get(1)) else { continue };
         if folder_gone(s, user, file, now) {
             settle(c, "The worktree with the code that depended on it was removed.");
+        } else if only_planned(s, user, file, now) {
+            settle(c, "The agent never changed the file that depended on it, and no longer plans to.");
+        } else if took_it_over(s, user, c) {
+            settle(c, "The agent has since changed that API itself, in the same copy.");
         }
     }
     // (a claim made again is another one, and opens its own)

@@ -196,9 +196,9 @@ impl<'a> Listener<'a> {
             "contract_changed" => s.changes_of(changed).find(|c| c.key(changed) == n.key).is_none_or(|c| !c.removed.is_empty() || !c.undone.is_empty()),
             // (who has just heard of the change is at it, and may take the old and the new for a while)
             "check" => {
-                let by = n.refs.get(2).and_then(|id| s.conflicts.get(id)).and_then(|c| c.agents.first());
+                let problem = n.refs.get(2).and_then(|id| s.conflicts.get(id));
                 let hears = |c: &ContractChange| c.heard_up_to(self.agent).is_some() || s.undelivered(self.agent, &c.key(changed)).is_some();
-                self.news_now - n.created >= TO_ADAPT || !s.changes_of(changed).any(|c| c.agent.as_ref() == by && hears(c))
+                self.news_now - n.created >= TO_ADAPT || !s.changes_of(changed).any(|c| problem.is_some_and(|p| p.is_over(c)) && hears(c))
             }
             _ => false,
         }

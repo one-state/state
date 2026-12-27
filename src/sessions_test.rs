@@ -288,6 +288,27 @@ fn the_next_session_hears_what_the_last_one_left() {
     assert!(brief.contains("nothing different here since: ") && brief.contains("capped at 12%, not 20"), "{brief}");
 }
 
+/// Claude's desktop app keeps the list of steps itself: it is the session's plan like any other.
+#[test]
+fn the_steps_shown_in_the_desktop_app_are_the_plan() {
+    let f = fixture("app-steps");
+    let e = &f.engine;
+    let p = Proc::new();
+    let (one, _) = begin(e, "one", &f.a, &p.id(), "Do the job");
+    let step = |tool: &str, input: Value| {
+        step(e, "one", &f.a, &p.id(), json!({"hook_event_name": "PostToolUse", "tool_name": format!("mcp__ccd_turn__{tool}"), "tool_input": input, "tool_response": "Plan updated"}));
+        e.read(|s| s.agents[&one].intention.as_ref().unwrap().plan.iter().map(|p| format!("{} {}", p.text, p.status)).collect::<Vec<_>>().join(", "))
+    };
+    assert_eq!(step("update_plan", json!({"advance": true})), "", "there is no list yet");
+    let items = json!([{"content": "read", "status": "in_progress"}, {"content": "write", "status": "pending"}, {"content": "test", "status": "pending"}]);
+    assert_eq!(step("update_plan", json!({"intro": "Off we go.", "items": items, "scope": "first_task"})), "read in_progress, write pending, test pending");
+    assert_eq!(step("update_plan", json!({"advance": true})), "read completed, write in_progress, test pending");
+    assert_eq!(step("update_plan", json!({"done": [2, 0, 9], "start": 3})), "read completed, write completed, test in_progress");
+    assert_eq!(step("update_plan", json!({"items": [{"content": "ship", "status": "in_progress"}]})), "ship in_progress");
+    assert_eq!(step("wrap_up", json!({"recap": "Shipped."})), "ship completed");
+    assert_eq!(e.read(|s| s.agents[&one].intention.as_ref().unwrap().text.clone()), "Do the job");
+}
+
 /// A job of one line is known by the goal alone: the third session of a relay hears of it too.
 #[test]
 fn the_third_of_a_relay_hears_what_the_first_was_on() {
