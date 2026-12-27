@@ -139,6 +139,7 @@ mod trial;
 mod syntax;
 mod under;
 mod up;
+mod update;
 mod usage;
 mod view;
 mod watch;
@@ -368,6 +369,7 @@ fn main() {
     let all = args.iter().any(|a| a == "--all");
     match command.as_str() {
         "up" => up::up(args),
+        "update" => update::run(args),
         "down" => up::down(args),
         "status" => up::status(),
         "open" => open_dashboard(),

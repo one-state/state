@@ -14,8 +14,10 @@ The script:
 - checks it against the release's `SHA256SUMS` and stops, installing nothing, if anything does
   not match;
 - puts `state` and `state-hook` in `~/.local/bin`, and changes nothing else (no service, no
-  agent wiring: `state up` does that when you run it);
-- tells you to add that folder to `PATH` if it is not there yet.
+  agent wiring: `state up` does that);
+- tells you to add that folder to `PATH` if it is not there yet;
+- in a terminal, asks whether to run `state up` now. Enter says yes. A script, a CI job or an
+  agent is not asked: it is told the next command.
 
 To read it first:
 
@@ -76,7 +78,16 @@ install -m 755 target/release/state target/release/state-hook ~/.local/bin/
 
 ## Upgrade
 
-Run the install script again (or build again), then `state up` once: it replaces the daemon that runs, of any earlier
+```bash
+state update
+```
+
+It asks GitHub for the latest release, installs it in place of the one you have (with the same checksum check as the
+install script), and restarts State with it if State runs. `STATE_VERSION=v0.7.0 state update` installs that release,
+also an older one. State never looks for updates by itself.
+
+A version without this command, or a build of your own: run the install script again (or build again), then `state up`
+once. Either way the new version replaces the daemon that runs, of any earlier
 version and wherever that was installed, and goes on with its tasks, decisions and notes. Only a daemon that you started
 yourself with `state serve` is yours to stop first: `state up` says so, with its pid. Agents that were open keep the old
 version's MCP server: restart them too. Where machines share a workspace, its server and the machines can be upgraded

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs `state` and `state-hook`, after checking every download against the release's SHA-256
-# checksums. Nothing else is changed: no service is started, no agent is wired (`state up` does
-# that, when you run it).
+# checksums. Nothing else is changed: no service is started, no agent is wired. `state up` does that,
+# and in a terminal the script asks whether to run it now.
 #
 #   curl -fsSL https://github.com/one-state/state/releases/latest/download/install.sh | sh
 #
@@ -82,7 +82,29 @@ echo "Installed state and state-hook to $dir (from $from, SHA-256 checked)"
 case ":$PATH:" in *":$dir:"*) ;; *) echo "Add it to your PATH:  export PATH=\"$dir:\$PATH\"" ;; esac
 first=$(command -v state || true)
 [ -z "$first" ] || [ "$first" -ef "$dir/state" ] || echo "ANOTHER state COMES FIRST ON YOUR PATH: $first. Remove it, or \`state up\` goes on with that one."
+# (`state update` goes on by itself)
+[ -z "${STATE_UPDATE:-}" ] || exit 0
 echo
+# a person at a terminal can go on at once; a script or an agent is only told how (the script itself
+# may come through stdin, so the answer is read from the terminal)
+agent="${CLAUDECODE:-}${CODEX_SANDBOX:-}${CODEX_SANDBOX_NETWORK_DISABLED:-}${CODEX_THREAD_ID:-}${GEMINI_CLI:-}${CURSOR_AGENT:-}${STATE_AGENT:-}"
+if [ -t 1 ] && [ -z "$agent${CI:-}" ] && (: </dev/tty) 2>/dev/null; then
+  if [ -n "$BASE" ]; then
+    echo "\`state up $BASE\` connects this machine, shares the repository in this folder ($PWD) and wires your agents."
+  else
+    echo "\`state up\` starts State in the background and wires the agents on this machine."
+  fi
+  printf 'Run it now? [Y/n] '
+  read -r answer </dev/tty || answer=n
+  case "$answer" in
+    ""|[yY]|[yY][eE][sS])
+      echo
+      code=0
+      if [ -n "$BASE" ]; then "$dir/state" up "$BASE" </dev/tty || code=$?; else "$dir/state" up </dev/tty || code=$?; fi
+      exit "$code" ;;
+  esac
+  echo
+fi
 echo "Next:"
 if [ -n "$BASE" ]; then
   echo "  state up $BASE    # in your project: connect, start in the background, wire your agents"

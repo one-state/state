@@ -45,6 +45,8 @@ the problem closes by itself.
 curl -fsSL https://github.com/one-state/state/releases/latest/download/install.sh | sh
 ```
 
+In a terminal it then offers to run `state up` for you. Later, `state update` brings the latest release.
+
 macOS (Apple Silicon and Intel) and Linux (x86_64 and arm64). Or build from source with Rust 1.85+:
 `cargo build --release` (produces `state` and the tiny `state-hook`).
 

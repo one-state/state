@@ -45,6 +45,13 @@ missing, whether they may call State's tools, and which agents it has heard from
 does not let the daemon watch all your worktrees, and which limit to raise (on Linux all your
 programs share `fs.inotify.max_user_instances` and `max_user_watches`, and editors take many).
 
+### `state update [--no-operator]`
+
+Installs the latest release in place of this one, checked against the release's `SHA256SUMS`, and runs `state up` with it
+if State runs now. When this is the latest release already, it changes nothing. `STATE_VERSION=v0.7.0 state update` installs that
+release. A daemon that runs without a login service stays without one; give `--no-operator` again if you gave it to
+`state up`. A State you built from source is left alone: build it again.
+
 ### `state down [--unwire]`
 
 Stops the daemon and removes the login service. A daemon you started yourself with `state serve` is
