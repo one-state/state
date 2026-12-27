@@ -168,8 +168,11 @@ fn install_leaves_what_it_cannot_read_and_says_so() {
 
 /// The command in a terminal of its own, with these keys typed.
 fn typed(h: &Home, args: &[&str], keys: &str, env: &[(&str, &str)]) -> String {
+    typed_to(h, env!("CARGO_BIN_EXE_state"), args, keys, env)
+}
+
+fn typed_to(h: &Home, state: &str, args: &[&str], keys: &str, env: &[(&str, &str)]) -> String {
     use std::io::Write;
-    let state = env!("CARGO_BIN_EXE_state");
     let mut c = h.cmd(&[]);
     let mut script = Command::new("/usr/bin/script");
     if cfg!(target_os = "macos") {
@@ -1017,6 +1020,92 @@ fn the_installer_installs_the_release_asked_for() {
     assert!(rc != 0 && h.read(".local/bin/state").is_empty(), "asked for v0.3.0:\n{out}{err}");
     let (rc, out, err) = install(None);
     assert!(rc == 0 && h.read(".local/bin/state").contains("the build of the server"), "{out}{err}");
+}
+
+/// GitHub as `curl` sees it, with v99.0.0 as the latest release. Its `state` only notes what it is asked.
+fn with_a_newer_release(h: &Home) {
+    h.write("bin/curl", "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift;; http*) url=$1;; esac; shift; done\necho \"$url\" >> \"$HOME/fetched\"\ncase \"$url\" in */releases/latest) echo https://github.com/one-state/state/releases/tag/$(cat \"$HOME/latest\");; */releases/*) cp \"$HOME/rel/${url##*/}\" \"$out\";; *) exit 22;; esac\n");
+    std::fs::set_permissions(h.dir.join("bin/curl"), PermissionsExt::from_mode(0o755)).unwrap();
+    h.write("latest", "v99.0.0");
+    for b in ["state", "state-hook"] {
+        h.write(&format!("rel/{b}"), &format!("#!/bin/sh\necho \"new {b} $*\" | tee -a \"$HOME/asked\"\n"));
+    }
+    let pack = "for p in darwin-arm64 darwin-x86_64 linux-x86_64 linux-arm64; do tar -czf state-$p.tar.gz state state-hook; done; (sha256sum *.tar.gz 2>/dev/null || shasum -a 256 *.tar.gz) > SHA256SUMS";
+    assert!(Command::new("sh").args(["-c", pack]).current_dir(h.dir.join("rel")).status().unwrap().success());
+}
+
+/// Who installs in a terminal can go on with `state up` at once. A pipe, an agent and a no are only told how.
+#[test]
+fn the_installer_offers_to_start_state() {
+    let h = Home::new("installer-asks");
+    with_a_newer_release(&h);
+    // (as the docs give it: the script itself comes through stdin)
+    h.write("piped.sh", &format!("cat '{}/web/install.sh' | sh\n", env!("CARGO_MANIFEST_DIR")));
+    let run = |keys: &str, env: &[(&str, &str)]| {
+        let _ = std::fs::remove_file(h.dir.join("asked"));
+        (typed_to(&h, "/bin/sh", &["piped.sh"], keys, env), h.read("asked"))
+    };
+    for yes in ["\n", "y\n"] {
+        let (out, asked) = run(yes, &[]);
+        assert!(out.contains("Run it now?") && asked == "new state up\n", "{yes:?}: {out}\n{asked}");
+    }
+    let (out, asked) = run("n\n", &[]);
+    assert!(out.contains("Run it now?") && out.contains("Next:") && asked.is_empty(), "{out}\n{asked}");
+    let (out, asked) = run("", &[("CLAUDECODE", "1")]);
+    assert!(!out.contains("Run it now?") && out.contains("Next:") && asked.is_empty(), "{out}\n{asked}");
+    let mut c = Command::new("/bin/sh");
+    let (rc, out, err) = said(c.arg("piped.sh").current_dir(&h.dir).env_clear().envs(h.cmd(&[]).get_envs().filter_map(|(k, v)| Some((k, v?)))).output().unwrap());
+    assert!(rc == 0 && !out.contains("Run it now?") && out.contains("Next:") && h.read("asked").is_empty(), "{out}{err}");
+}
+
+/// `state update` puts the latest release where this one is and starts it the way State ran.
+#[test]
+fn update_installs_the_latest_release_and_restarts_state() {
+    let h = Home::new("update");
+    with_a_newer_release(&h);
+    std::fs::create_dir_all(h.dir.join("own")).unwrap();
+    let installed = h.dir.join("own/state");
+    let run = |args: &[&str], version: Option<&str>| {
+        let mut c = Command::new(&installed);
+        c.args(args).current_dir(&h.dir).env_clear().envs(h.cmd(&[]).get_envs().filter_map(|(k, v)| Some((k, v?)))).envs(version.map(|v| ("STATE_VERSION", v)));
+        said(c.output().unwrap())
+    };
+    let old = || !std::fs::read(&installed).unwrap().starts_with(b"#!");
+    copy_of_state(&installed);
+
+    // nothing newer, and no answer: nothing is touched
+    h.write("latest", concat!("v", env!("CARGO_PKG_VERSION")));
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 0 && out.contains("is the latest release") && old(), "{out}{err}");
+    h.write("latest", "nothing");
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 1 && err.contains("Nothing was changed") && old(), "{out}{err}");
+    h.write("latest", "v99.0.0");
+
+    // a download that is not what the release says is not installed
+    let sums = h.read("rel/SHA256SUMS");
+    h.write("rel/SHA256SUMS", &sums.lines().map(|l| format!("{}{}\n", "0".repeat(64), &l[64..])).collect::<String>());
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 1 && err.contains("checksum mismatch") && old(), "{out}{err}");
+    h.write("rel/SHA256SUMS", &sums);
+
+    // State does not run: it is not started either
+    let (rc, out, err) = run(&["update"], None);
+    assert!(rc == 0 && !old() && out.contains("Start it: state up") && !h.read("asked").contains("new state"), "{out}{err}");
+    assert!(h.read("own/state-hook").contains("new state-hook") && !h.dir.join(".local/bin/state").exists());
+
+    // it runs, without a login service: so does the new one. A release can be named
+    std::fs::remove_file(&installed).unwrap();
+    copy_of_state(&installed);
+    let (rc, out, err) = run(&["up", "--no-service"], None);
+    assert_eq!(rc, 0, "{out}{err}");
+    let (rc, out, err) = run(&["update", "--no-operator"], Some("v0.1.0"));
+    assert!(rc == 0 && out.contains("→ 0.1.0") && h.read("asked").contains("new state up --no-operator --no-service\n"), "{out}{err}");
+    assert!(h.read("fetched").contains("/releases/download/v0.1.0/state-"), "{}", h.read("fetched"));
+
+    // cargo's own folder is not a place to install to
+    let (rc, _, err) = h.run(&["update"]);
+    assert!(rc == 1 && err.contains("built from source"), "{err}");
 }
 
 /// `STATE_UPSTREAM` in the daemon's environment (docs/configuration.md says how a login service gets
