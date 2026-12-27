@@ -8,7 +8,7 @@ use crate::delivery::{deliver, deliver_for, deliver_with_work, quiet_ms, Work};
 use crate::dialects::{antigravity, copilot, gemini, grok, plugged};
 use crate::engine::{short, Engine, TraceRow};
 use crate::git::GitInfo;
-use crate::goals::{goal_from_file, mentioned_resources, plan_items, plan_step, prompt_goal, prompt_lines};
+use crate::goals::{changes_steps, goal_from_file, mentioned_resources, plan_items, plan_step, prompt_goal, prompt_lines};
 use crate::model::*;
 use crate::observe::{held, observe, unsee, Held};
 use crate::params::ps;
@@ -291,7 +291,7 @@ impl Step<'_> {
         }
         if self.failure.is_some() {
             // (a plan that was refused is no plan)
-        } else if self.tool == "TaskCreate" || self.tool == "TaskUpdate" {
+        } else if changes_steps(self.tool) {
             plan_step(engine, &crate::callers::session_agent(engine, &self.agent), self.tool, self.input, self.response);
         } else if let Some(plan) = plan_items(self.input) {
             bodies.push(Body::Intention { agent: self.agent.clone(), text: String::new(), resources: vec![], source: "plan".into(), plan });
