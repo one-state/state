@@ -387,7 +387,7 @@ not in the random one (every touch there is recent; changes come from no copy).
   result, that is a change of its own. The landing page and `docs/agents.md` say so.
 
   Measured on the recorded fifty-agent case
-  ([fifty-shades-of-agents](https://github.com/diane-memory/fifty-shades-of-agents), three runs,
+  ([fifty-shades-of-agents](https://github.com/one-state/fifty-shades-of-agents), three runs,
   519 public API changes), by replaying each run's event log through State's fold and building
   State's index from the run's code (`src/two_step_test.rs`, no new agent runs):
 
