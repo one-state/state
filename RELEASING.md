@@ -15,7 +15,7 @@ Which number to bump, while State is before 1.0:
 
 | Change | Bump | Example |
 |---|---|---|
-| Fixes only: nothing a client or a user could notice changes | patch | 0.2.0 → 0.2.1 |
+| Fixes only, small ones to how a page looks and to texts and links included | patch | 0.2.0 → 0.2.1 |
 | Anything new, or anything a client could notice (a method, an answer, an access rule, a page) | minor | 0.2.1 → 0.3.0 |
 | The protocol is frozen and kept backward compatible from then on | 1.0.0 | |
 

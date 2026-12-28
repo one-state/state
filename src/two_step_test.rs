@@ -1,5 +1,5 @@
 //! Should a change reach the sessions two steps away? Measured on a recorded case, without new
-//! agent runs: the fifty-agent shop (github.com/diane-memory/fifty-shades-of-agents) has State's
+//! agent runs: the fifty-agent shop (github.com/one-state/fifty-shades-of-agents) has State's
 //! event log of each run and the shop's code. This replays a log through State's own fold, builds
 //! State's own index from the run's final code, and at every public API change asks who the
 //! current rule tells (the files that depend on the changed one directly) and whom a rule two
