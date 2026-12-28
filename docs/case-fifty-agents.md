@@ -10,7 +10,7 @@ someone changed code it depends on, and handed abandoned work to someone else. T
 $2.91 together.
 
 Every transcript, every event State recorded, and every commit the agents made are in one
-repository: **[github.com/diane-memory/fifty-shades-of-agents](https://github.com/diane-memory/fifty-shades-of-agents)**.
+repository: **[github.com/one-state/fifty-shades-of-agents](https://github.com/one-state/fifty-shades-of-agents)**.
 The daemon's own numbers (latency, memory, 100 agents) are in
 [100 agents at once](scale.md).
 
@@ -118,7 +118,7 @@ time instead.
 
 ## Run it yourself
 
-[The repository's README](https://github.com/diane-memory/fifty-shades-of-agents#running-it-again)
+[The repository's README](https://github.com/one-state/fifty-shades-of-agents#running-it-again)
 has the details. With Claude Code, Node, an Anthropic API key and State on the `PATH`:
 
 ```bash
