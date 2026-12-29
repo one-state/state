@@ -540,3 +540,11 @@ not the change of whoever settles it (f25b694).
 - Since a wake-up request holds an `Operator` by type, `starts`'s own check that the one who asks
   is an operator can't fail in State: a `starts` without it passes every test, and only the proof
   refuses it. It stays, so that the edge's decision holds by itself.
+- `state land` left out a check after a judgement only when `tell::concern` found nothing to say,
+  and that it found nothing only for a clear verdict was held by a `debug_assert`, which release
+  builds leave out. It was so, and is now a theorem: the branch lands after judging only where
+  `judged` was told that the verdict is clear. Proving `step` found nothing else to fix: on all 256
+  combinations of facts it decides as `Landing::need` did.
+- The answer a hook gives when State can't was already right for every kind and event; proving it
+  found nothing to fix. What it rests on is `answer_to` reading the event without a JSON parser:
+  the first `"hook_event_name"` in the payload wins (guarantee 13, what stays trusted).

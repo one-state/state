@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Guarantee 12: when `state land` moves a branch without running its check. Building it checks every
+# proof.
+rattle_library(
+    name = "landing",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

@@ -309,41 +309,47 @@ impl Landing {
 
     // ---------------------------------------------------------------- whether it has to be checked
 
+    /// What is known of the branch, gathered with git; `landing::step` and `landing::judged` decide.
     fn need(&self, head: &str, tip: &str) -> Need {
+        use crate::landing::{counts, judged, step, Because, Step, Why};
         let owed = self.owed();
+        let known = self.check.is_some();
         // the last pass that speaks for this branch's work, by the check that counts (or a wider one)
-        let counts = |p: &&Passed| self.check.as_ref().is_none_or(|(c, _)| crate::broken::speaks_for(&p.command, &c.command)) && owed.is_none_or(|since| p.ts > since);
+        let speaks = |p: &Passed| self.check.as_ref().is_some_and(|(c, _)| crate::broken::speaks_for(&p.command, &c.command));
         let ran = self.stands.as_ref().map(|(passed, _)| passed.clone());
-        let pass = ran.or_else(|| self.passed.iter().rev().filter(counts).find_map(|p| p.holds(&self.root, tip)));
-        if owed.is_some() && pass.is_none() {
-            return Need::Check("Your branch has to pass the check first: it failed here before, or a conflict was solved by hand.".into());
-        }
-        if pass.is_none() && self.check.is_some() {
-            return Need::Check("State did not see this work of yours pass the check.".into());
-        }
+        let pass = ran.or_else(|| self.passed.iter().rev().filter(|p| counts(known, speaks(p), owed.is_some(), owed.unwrap_or(0), p.ts)).find_map(|p| p.holds(&self.root, tip)));
         // what the branch had when it passed; without a check that anybody knows, when it began
         let had = pass.clone().or_else(|| self.began(tip));
-        let Some(from) = had.and_then(|had| self.base(&had, tip)) else { return Need::Check(format!("What {} and your branch have in common cannot be told.", self.target)) };
+        let from = had.and_then(|had| self.base(&had, tip));
         let since = if pass.is_some() { "since your check" } else { "since your branch began" };
-        if from == tip && self.ran {
-            return Need::Nothing("The check passed on the merged state.".into());
-        }
-        if from == tip {
-            return Need::Nothing(format!("Nothing else had landed {since}."));
-        }
-        let commits = tell::commits(&self.root, &from, tip);
-        let came = format!("{} landed on {} {since}.", tell::number(&commits), self.target);
-        // (without a check nobody ever saw this work pass one: the names alone are not enough)
-        if !self.light || pass.is_none() {
-            return Need::Check(came);
-        }
-        let verdict = judge(&self.root, Change { from: &from, to: Some(tip) }, Change { from: tip, to: Some(head) });
-        let subject = |sha: &str| git(&self.root, &["log", "-1", "--format=%s", sha]).map(|s| format!("{} ({})", short_sha(sha), quote_to(s.trim(), 60)));
-        match tell::concern(&self.root, &verdict, &commits, subject) {
-            Some(why) => Need::Check(format!("{came} {why}")),
-            None => {
-                debug_assert!(verdict == Verdict::Clear);
-                Need::Nothing(format!("{came} None of it alters what your branch changed or uses, so it was not checked again."))
+        let commits = || from.as_deref().map(|from| tell::commits(&self.root, from, tip)).unwrap_or_default();
+        let came = |commits: &[tell::Commit]| format!("{} landed on {} {since}.", tell::number(commits), self.target);
+        let mut why = None;
+        let next = match step(owed.is_some(), pass.is_some(), known, from.is_some(), from.as_deref() != Some(tip), self.ran, self.light) {
+            Step::Judge => {
+                let from = from.as_deref().unwrap_or(tip);
+                let verdict = judge(&self.root, Change { from, to: Some(tip) }, Change { from: tip, to: Some(head) });
+                let subject = |sha: &str| git(&self.root, &["log", "-1", "--format=%s", sha]).map(|s| format!("{} ({})", short_sha(sha), quote_to(s.trim(), 60)));
+                let commits = commits();
+                why = Some((came(&commits), tell::concern(&self.root, &verdict, &commits, subject)));
+                judged(verdict == Verdict::Clear)
+            }
+            next => next,
+        };
+        let came = || why.clone().map(|(came, _)| came).unwrap_or_else(|| came(&commits()));
+        match next {
+            Step::Check(Why::Owed) => Need::Check("Your branch has to pass the check first: it failed here before, or a conflict was solved by hand.".into()),
+            Step::Check(Why::Unseen) => Need::Check("State did not see this work of yours pass the check.".into()),
+            Step::Check(Why::NoBase) => Need::Check(format!("What {} and your branch have in common cannot be told.", self.target)),
+            Step::Land(Because::Ran) => Need::Nothing("The check passed on the merged state.".into()),
+            Step::Land(Because::Quiet) => Need::Nothing(format!("Nothing else had landed {since}.")),
+            // (without a check nobody ever saw this work pass one: the names alone are not enough)
+            Step::Check(Why::Landed) => Need::Check(came()),
+            Step::Land(Because::Clear) => Need::Nothing(format!("{} None of it alters what your branch changed or uses, so it was not checked again.", came())),
+            // (`judged` gives no `Judge`; were it to, the check runs)
+            Step::Check(Why::Meets) | Step::Judge => {
+                let concern = why.as_ref().and_then(|(_, concern)| concern.clone()).unwrap_or_else(|| "State cannot tell what it has to do with your branch.".into());
+                Need::Check(format!("{} {concern}", came()))
             }
         }
     }

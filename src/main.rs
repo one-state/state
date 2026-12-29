@@ -96,6 +96,7 @@ mod keepjson;
 mod knowledge;
 mod known;
 mod land;
+mod landing;
 mod landed;
 #[cfg(test)]
 mod landed_test;
@@ -177,6 +178,8 @@ mod locks_test;
 mod access_test;
 #[cfg(test)]
 mod identities_test;
+#[cfg(test)]
+mod landing_test;
 #[cfg(test)]
 mod locktable_test;
 #[cfg(test)]
