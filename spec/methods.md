@@ -492,8 +492,23 @@ away (if it is still among the last 2000 events when the edge connects again): i
 it pushes phase `failed` with the reason.
 
 ### `attention.snooze` — operator. Durable.
-Params: `id` (attention item, required), `hours` (default 4, clamped to [0.1, 336]). Result
-`{ok: true}`. Appends `snoozed`.
+Params: `id` (attention item, required), `hours` (default 4, or 1 with `to`; clamped to [0.1, 336]),
+`to` (an agent). Result `{ok: true}`. Appends `snoozed`.
+
+With `to`, the human hands the item to an agent of theirs to settle: the call also appends a `note`
+from the human to that agent that says what to settle, the result has `to` (its id) and `idle`, and
+until the time is over the item stays in `attention` with severity `info` and
+`handed: {to, name, until}`. It is refused unless the caller is the human, and if the item is not
+known, the agent's session has ended, or the item is about that agent.
+
+### `assistant.choose` — the human. Durable.
+Params: `id` (an agent; without it, none is chosen any more). Result `{ok: true, agent}`. Appends
+`assistant_chosen`, unless it is so already.
+
+The person who calls says which of their agents decides what they hand over with `attention.snooze`
+and `to`. The choice hands nothing over by itself; `state.snapshot` has it in `chosen`
+(`{<person>: <agent id>}`). It is refused unless the caller is the human, and if the agent's session
+has ended.
 
 ## 10. Cloud administration (admin)
 
@@ -548,8 +563,9 @@ the server sees gets what a step on those files would bring, any other all. Resu
 `{version, agent, text}`. Appends `acked`.
 
 ### `events`
-Params: `before`, `limit` (default 100, max 5000), `since_ms`. Result: array of `{seq, ts, actor,
-kind, text, agent, repo, cause}`, newest first, without `acked`, `snoozed`, `claim_renewed`, `forgotten`.
+Params: `before`, `limit` (default 100, max 5000), `since_ms`, `kinds` (only events of these kinds,
+from further back). Result: array of `{seq, ts, actor, kind, text, agent, to, repo, cause}` (`to`: whom
+a note is for), newest first, without `acked`, `snoozed`, `claim_renewed`, `forgotten`.
 
 ## 12. Hooks over RPC
 
@@ -576,7 +592,7 @@ parameters and the top-level shape of their results are as given; the content is
 | `view.file` | caller, `resource` | One file in detail |
 | `branch.report` | `branch`, `agent` or `about`¹ | `{text}` |
 | `branch.log` *(local)* | `worktree` | `{worktree, base, ahead, behind, base_recent}` |
-| `branch.diff` *(local)* | `worktree` or `agent` | `{worktree, branch, name, agent, stat, patch, truncated, untracked}` |
+| `branch.diff` *(local)* | `worktree` or `agent`, `since` | What is not committed: `{worktree, branch, name, agent, stat, patch, truncated, untracked}`. With `since: "base"`, all that the branch changed since it left its base, committed or not: `{worktree, branch, name, agent, base, from, files: [{path, what, add, del, committed}], patch, truncated}` |
 | `repo.scan` *(local)* | `cwd` (required) | Indexes every worktree of the repository: `{project, worktrees, files, links, examples}`; appends what git scanning finds |
 | `feed.take` | `seat` or `cwd`, `mode`, `every_min`, `open` | `{text, messages, fyi, version}` |
 | `metrics` | — | Counters; `watch_problem` says what the server cannot watch on disk and what to do about it (empty when all is well) |

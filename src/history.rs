@@ -89,7 +89,10 @@ pub fn describe(s: &State, ev: &Event) -> String {
         },
         Body::Asked { agent, text } => format!("{} was asked: {}", who(agent), quote_to(text, 140)),
         Body::Forgotten { .. } => "What sessions left behind that ended long ago left the working state (the log keeps it)".into(),
-        Body::Snoozed { id, until, by } => format!("{} put off \"{}\" until {}", who(by), id, until),
+        Body::AssistantChosen { by, agent: Some(agent) } => format!("{} chose {} to decide what they hand over", who(by), who(agent)),
+        Body::AssistantChosen { by, agent: None } => format!("{} has no agent any more that decides for them", who(by)),
+        Body::Snoozed { id, by, to: Some(to), .. } => format!("{} handed \"{}\" to {}", who(by), id, who(to)),
+        Body::Snoozed { id, until, by, .. } => format!("{} put off \"{}\" until {}", who(by), id, until),
     }
 }
 
@@ -174,16 +177,20 @@ pub fn events(engine: &Arc<Engine>, p: &Value) -> R {
     let limit = p["limit"].as_u64().unwrap_or(100).min(5000) as usize;
     let since = p["since_ms"].as_i64().unwrap_or(0);
     let hide: Vec<&str> = vec!["acked", "asked", "snoozed", "claim_renewed", "forgotten"];
-    let evs = engine.history_before(before, limit * 2);
+    // (of a few kinds only, the limit reaches much further back)
+    let kinds: Vec<&str> = p["kinds"].as_array().into_iter().flatten().filter_map(|k| k.as_str()).collect();
+    let evs = engine.history_before(before, if kinds.is_empty() { limit * 2 } else { 50_000 });
     Ok(engine.read(|s| {
         json!(evs
             .iter()
-            .filter(|e| !hide.contains(&e.body.kind()) && e.ts >= since)
+            .filter(|e| !hide.contains(&e.body.kind()) && (kinds.is_empty() || kinds.contains(&e.body.kind())) && e.ts >= since)
             .take(limit)
             .map(|e| {
-                let agent = event_agent(e);
+                let to = match &e.body { Body::Note { to, .. } => to.as_deref(), _ => None };
+                // (a problem is told with who caused it, a message with who wrote it)
+                let agent = event_agent(e).or_else(|| match &e.body { Body::ConflictOpened { conflict } => conflict.agents.first().cloned(), Body::Note { .. } => Some(e.actor.clone()), _ => None });
                 let repo = agent.as_ref().and_then(|a| s.agents.get(a)).and_then(|a| a.repo.clone()).or_else(|| event_repo(e).map(|r| s.renamed.get(&r).cloned().unwrap_or(r)));
-                json!({"seq": e.seq, "ts": e.ts, "actor": e.actor, "kind": e.body.kind(), "text": describe(s, e), "agent": agent, "repo": repo, "cause": e.cause})
+                json!({"seq": e.seq, "ts": e.ts, "actor": e.actor, "kind": e.body.kind(), "text": describe(s, e), "agent": agent, "to": to, "repo": repo, "cause": e.cause})
             })
             .collect::<Vec<_>>())
     }))

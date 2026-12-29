@@ -517,7 +517,7 @@ pub fn attention(items: &[Value], all: bool, url: &str) -> String {
             problems(&ps, &mut said)
         } else {
             let detail = |i: &Value| given(str(i, "detail"), |d| format!(" — {}", if kind == crate::attention::TO_YOU { d.to_string() } else { crate::reactor::clip(d, 300) }));
-            list.iter().zip(&ids).map(|(i, id)| format!("{}{}{}", str(i, "title"), detail(i), given(id, |id| format!(" ({id})")))).collect()
+            list.iter().zip(&ids).map(|(i, id)| format!("{}{}{}{}", str(i, "title"), given(str(&i["handed"], "name"), |n| format!(" [your human handed it to {n}]")), detail(i), given(id, |id| format!(" ({id})")))).collect()
         };
         let max = if all { usize::MAX - 1 } else if list[0]["severity"] == "info" { 5 } else { 8 };
         hidden |= lines.len() > max.saturating_add(1);

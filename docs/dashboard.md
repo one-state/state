@@ -6,70 +6,58 @@ Anything you can do here, your own agent can do too. See [Operator](operator.md)
 
 ## Layout
 
-The sidebar has the pages, the list of active agents and a live indicator. Each agent shows a status dot, and a count if something about it needs you. When agents work in more than one repository, a project switcher at the top filters every page. When this machine belongs to more than one workspace, the local dashboard also has a workspace switcher (see [Connect machines](connect.md#one-machine-several-workspaces)). On a cloud workspace the sidebar also has "Add machine" and "All workspaces". The browser tab title shows how many items need you, for example `(2) State`.
+The sidebar has four pages, the projects and, at the bottom, a line that says whether the page is live. When agents work in more than one repository, picking a project filters every page, and each project shows how many things need you in it (in red) or, with none, how many agents are at work (a session with its subagents is one). When this machine belongs to more than one workspace, the local dashboard also has a workspace switcher (see [Connect machines](connect.md#one-machine-several-workspaces)). Click the line at the bottom for desktop alerts, the System page and "Sign out"; on a cloud workspace also for "Add a machine" and "All workspaces". The browser tab title shows how many items need you, for example `(2) State`.
 
 Fold the sidebar with `⌘\` and bring it back the same way.
 
 ## Pages
 
-### Home
+### Work
 
-- **Needs you.** What agents wrote to you, problems between agents, unread messages, locks held by quiet agents, notes to re-check, a test that fails for three agents or more and that nobody got to pass, and more. Each item has buttons for the actions that resolve it, such as "Mark as handled", "Message …", "Wake … to fix it", "Resume", "Unlock", "Put task back", "Still true", and "Later" (hides the item for four hours). What is not urgent, such as what agents report to you without a question, sits below under "Can wait"; leftovers of work that stopped hours ago are one line per repository, which opens to the items.
-- **Agents.** A map of who affects whom and a card per active agent.
-- **Tell the agents.** Send a message to everyone or to one agent. It shows how far each message got: sent, delivered, or waiting. Shortcuts: "Pause an agent…", "Freeze a file…", "Stop and commit".
-- **What happened.** The latest stories. A banner at the top summarizes what changed since you last looked.
+The first page. It says how many things need you, then shows every piece of work once, by how far it is. The project at the top (or in the sidebar) filters it; with all projects shown, each row names its project.
 
-### Agents
+- **What needs you.** What agents wrote to you, problems between agents, locks held by quiet agents, a test that fails for three agents or more and that nobody got to pass, and more. Each item has buttons for the actions that resolve it, such as "Answer", "Handled", "Wake … to fix it", "Resume", "Unlock", and "Later" (hides the item for four hours).
+- **Your agent** is the session that decides for you what you hand over. You choose it once. The line at the top says who it is and whether it is at work.
+- **"Let … decide"** hands an item to your agent instead. It is explained in [Operator](operator.md#let-it-decide). Until it is settled the item is under "With your agent".
+- **In progress.** One row per session at work: its task, the agent and the step it is on. Click a row for its steps, branch and files, whose work it meets, and "Message" and "Pause". "Open this work" leads to [its page](#the-page-of-one-work).
+- **Ready to land.** Branches nobody is working on that have commits, nothing uncommitted, and merge into the base. "Have it landed" asks the agent of the branch to run the tests and land it. State itself never merges, and a clean merge says nothing about tests.
+- **Stopped halfway.** Branches nobody is working on that are not ready, with the reason.
+- **Done today.** Tasks marked done and commits that belong to no open branch.
+- **Not taken yet.** Tasks that any agent can take. Add one here, or remove one.
+- **Can wait.** What is not urgent, such as reports, notes to re-check and problems on branches nobody has touched for hours.
+- **Tell the agents.** Send a message to everyone or to one agent. It shows how far each message got: sent, delivered, or waiting.
 
-Everyone working in the workspace, grouped by person and then by project. Under each session are
-the subagents it started (shown with ↳). Each row has the status, branch, what the agent says it
-is doing, plan progress, changed files and how many items about it need you. "Mine" shows only
-your own agents (on a cloud dashboard: the ones on machines you connected; locally: the ones on
-this machine). Finished agents older than six hours are hidden until you ask for them.
+"By work" and "By agent" switch the lists between the two. By agent there is one row per session: what it is on, its step, how many subagents help it, and the folders it changes. "At work" are the ones running now; "Quiet" are the others, first those that left something behind. A row opens the page of its work.
 
-- **Who depends on whom.** One line per pair of agents whose work meets: the agent that could be
-  affected, the one it depends on, the files that link them, and whether there is an open problem
-  or an API change to check. A session and its own subagents are never shown as two parties.
-- **Timeline.** One lane per agent over the last two hours, a tick per step: decisions in blue,
-  commits in green, API changes in orange, problems in red.
+### The page of one work
+
+An agent, its branch and what it changed are one page. It opens from Work, or from any agent or branch named on another page. Buttons: Message, Wake…, Pause or Resume, and "Have it landed" when nothing is in the way.
+
+- **Overview.** What needs you about it, the goal and the steps, and what is left before it lands: everything committed, up to date with the base, breaks nobody's work, merges into the base. State tries the merge; it runs no tests. "Meets" lists the agents whose work touches this one's, and whether an API change was adapted. Below are what it decided, noted and locked, and what it was told.
+- **Changes.** Every file the branch changed since it left its base, committed or not. Click a file for its lines. On a cloud dashboard there are only the names and the counts: the lines stay on the machine (see [Security and data](security.md)).
+- **Log.** What happened, step by step. "Show tool calls" shows the calls themselves.
 
 ### Activity
 
-What happened, as short stories. A story is an event and what followed from it.
+What came of the work, one line per piece of work: commits, API changes, decisions, problems and messages to you. Click a line for the events.
 
-- Pick a period: last hour, today or this week.
-- Filter by agent, by type (everything, problems, API changes, decisions and notes, commits, messages and more) or by words.
-- The summary on top has one line per agent, with a bar chart of when it was busy. "Only this" filters the stories to that agent.
-- Switch between stories and raw tool calls.
+- The sentence on top sums up what is new since you last looked. "Mark as seen" starts the count again.
+- Pick a period, one kind of event, or search.
+- Sessions that changed nothing are only counted.
 
-### Tasks & locks
+### Files
 
-What each agent is going through, a shared task list that agents take work from, and the files they reserved. Each task and lock has one owner.
+The files being changed now, and whose work each touches.
 
-- "Agents' steps" has one line per agent that has steps left on its own to-do list: how many are done and the one it is on. Click the line for all of them.
-- Add a task any agent can pick up.
-- Filter tasks by status, words and owner. Mark a task done, cancel it or put it back so another agent can take it.
-- The Locks list shows who holds what, why, and when it expires. "Unlock" releases a lock. "Freeze a file…" locks a file for everyone, for four hours.
+- **Shared.** Files that another agent also changes, has read, or depends on. The badge says whether an API change still has to be checked.
+- **Locked.** Files an agent reserved, and files you froze.
+- **All.** Every file being changed.
 
-### Branches
-
-One line per branch: the agent working there, commits ahead and behind the base branch, whether it still merges, uncommitted files, what is pushed to the remote and the last commit. A green dot means it looks safe to merge. An orange dot means check first.
-
-"Merge" is the answer to a merge State has already tried, uncommitted work included. It tries again when the branch or the base moves, and changes nothing in the repository. When a branch starts to collide, the agent working on it is told the files and what settles it. State itself never merges. A clean merge says nothing about tests.
-
-Open a branch for the full story: why it is not ready, its commits, what it misses from the base, and its uncommitted changes with the diff. If the agent is quiet and left uncommitted work, "Wake to commit…" starts it again with that task.
+Click a file to see whom it affects and how, what changed in its API and who changed it, its lock, and the decisions about it. From there you can message the agents it affects, unlock it, or open its history. "Freeze a file…" stops every agent from editing it.
 
 ### Decisions & notes
 
-Decisions agents recorded, with who decided and why. "Revoke" ends one. "Confirmed by 3" counts the agents that decided the same. Notes are shared knowledge with provenance. A note goes stale when the code it describes changes: confirm it with "Still true" or mark it "Wrong". "Met by 5" at a note counts the sessions that ran into the failure it speaks of.
-
-### Who affects whom
-
-Places where one agent's change can break another agent's work: the same file, or a file that imports or calls it. Each line shows the state: not handled yet, changed (check), or already adapted. Below it, the files being changed now, with who edits, reads and plans to edit each, who locks it, its public API change and what uses it.
-
-### Agent page
-
-Click an agent anywhere. It shows what the agent is doing and its plan, what needs you about it, who it is connected with, its files, commits, locks and tasks, what it was told and what it did next, what it contributed, and a timeline. Buttons: Message, Wake…, Pause or Resume, See changes, Unlock its files.
+What agents decided and learned. Notes whose files changed since come first: say "Still true" or "Wrong". Below is one line per decision or note in force, with search. Click one for the reasons, who made it and who confirmed it; you can revoke a decision there. Those that no longer hold are behind a button at the end.
 
 ### File page
 
@@ -83,9 +71,10 @@ How the daemon is doing: speed, volume, storage and whether the browser offers W
 
 Press `⌘K` (or `Ctrl+K`, or `/` outside a text field) to open the palette. Type to find pages, agents, files, tasks, decisions and notes, and to run commands:
 
+- "Message everyone…" and "Message an agent…".
 - "Pause an agent…": or type `pause` and part of a name.
 - "Freeze a file…": or type `freeze` and a path. It is a file of the project the page shows; with all projects shown, you choose which.
-- "Message everyone…".
+- "Add a task…" and "Switch project…".
 
 ## Keyboard shortcuts
 
@@ -93,24 +82,21 @@ Press `g`, then a letter, outside a text field:
 
 | Keys | Page |
 |---|---|
-| `g h` | Home |
-| `g g` | Agents |
+| `g h` | Work |
 | `g a` | Activity |
-| `g t` | Tasks & locks |
-| `g b` | Branches |
+| `g f` | Files |
 | `g d` | Decisions & notes |
-| `g w` | Who affects whom |
 | `g s` | System |
 
 Other keys: `⌘K` palette, `/` palette, `p` project switcher, `⌘\` fold the sidebar, `Esc` close.
 
 ## Sign out
 
-"Sign out" is at the bottom of the sidebar and in the palette. On your own machine the browser shows the sign-in screen and gets no data until the next `state open`. On a server it ends your session and forgets the workspace link you opened.
+"Sign out" is in the menu at the bottom of the sidebar and in the palette. On your own machine the browser shows the sign-in screen and gets no data until the next `state open`. On a server it ends your session and forgets the workspace link you opened.
 
 ## Desktop alerts
 
-At the bottom of the sidebar, "Desktop alerts off" turns on browser notifications. The browser asks for permission once. While the page is open, each new item that needs you raises a notification with its title. Items with `info` severity do not. The setting is stored in the browser, per dashboard.
+In the menu at the bottom of the sidebar, "Desktop alerts: off" turns on browser notifications. The browser asks for permission once. While the page is open, each new item that needs you raises a notification with its title. Items with `info` severity do not. The setting is stored in the browser, per dashboard.
 
 ## Browser agents (WebMCP)
 
@@ -119,8 +105,8 @@ In a browser that supports WebMCP, the dashboard offers tools to an assistant ru
 | Tool | What it does |
 |---|---|
 | `get_workspace` | Overview: items that need you with their actions, and every active agent. |
-| `open_agent` | Open an agent and return what it is doing. |
-| `search_activity` | Filter the Activity page and return the matching stories. |
+| `open_agent` | Open the page of an agent's work and return what it is doing. |
+| `search_activity` | Filter the Activity page and return the matching events. |
 | `open_branch` | Open a branch and say whether it looks safe to merge. |
 | `open_file` | Open a file and return who edits and uses it. |
 | `list_tasks` | Show tasks by status, words and owner. |

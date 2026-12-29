@@ -67,6 +67,19 @@ How it reaches the assistant depends on what the harness offers:
 A session that never looks over the agents is a worker like any other and gets none of this, even when it reads through the operator server (`state up` gives every session both).
 `state watch` prints the same news in a terminal; see [CLI](cli.md#state-watch---until---json---every-min).
 
+## Let it decide
+
+An agent asks you something, and you would rather have your assistant answer. On the dashboard, "Let my agent decide" at the item hands it over.
+
+The first time you choose which of your open sessions is your agent. One that looks after the others for you (it has called `state_attention` or `state_watch`) comes first and says so. State remembers the choice, also after a restart: the button then has its name, such as "Let claude · shop decide", and takes one click. The line at the top of the page says who your agent is, whether it is at work, and lets you change it. When its session has ended, you are asked to choose again. In a shared workspace each person has their own.
+
+- It gets the item as your word, with the question and the calls that settle it, on its next step. A quiet session reads it when you next write to it: State does not start one for this.
+- It is told to look at the project, its decisions and what you told it before, to ask you when only you can know, when it costs money or cannot be undone, and to tell you what it decided and why.
+- What it has not settled in an hour comes back to you. You can still answer yourself meanwhile.
+- The agent that asked never gets its own question back. If that is your agent, you pick another one for this question only.
+
+You hand over one item at a time. State itself hands nothing over and decides nothing.
+
 ## Giving an agent at work another job
 
 A message (`state_tell`) reaches an agent beside the result of its last step. Agents are wary of orders that

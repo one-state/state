@@ -254,6 +254,27 @@ fn a_check_that_failed_since_takes_back_the_one_that_passed() {
     assert!(why.starts_with("The check fails on your branch"), "{why}");
 }
 
+/// A pass that State saw before `state land`'s own check failed on the same work counts no more: the
+/// branch owes a pass since then (guarantee 12, `landing::counts`).
+#[test]
+fn a_pass_from_before_a_failed_landing_does_not_count() {
+    let t = Team::new("owed", &["ben"]);
+    t.put("ben", "report.py", "def report(orders):\n    return 0\n");
+    t.run("ben", "git add -A && git commit -qm report");
+    t.run("ben", "pytest -q");
+    let main = t.sh("ben", "git rev-parse main").1;
+    // (a check with an option of its own: the pass State saw does not speak for it, so it runs, and fails)
+    t.sh("ben", "touch fail");
+    let pytest = t.tmp.join("bin/pytest");
+    let done = t.lands_by_command("ben", Some(&format!("{} -q --runslow", pytest.display()))).0;
+    assert!(done.as_ref().is_err_and(|why| why.starts_with("The check fails on your branch")), "{done:?}");
+    t.sh("ben", "rm fail");
+    // the work is the same as when State saw `pytest -q` pass, and it owes a pass since
+    let done = t.land("ben").0;
+    assert!(done.is_err(), "it landed on a pass from before the failure: {done:?}");
+    assert_eq!(t.sh("ben", "git rev-parse main").1, main);
+}
+
 /// Conflicts that somebody solved by hand.
 #[test]
 fn a_conflict_solved_by_hand_meets() {

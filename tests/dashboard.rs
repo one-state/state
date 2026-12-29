@@ -136,7 +136,7 @@ fn the_page_catches_up_after_a_lost_connection() {
 fn since_you_last_looked_is_all_of_it() {
     let d = Daemon::new("since");
     let Some(page) = d.page("since") else { return };
-    assert!(page["banner"].as_str().unwrap().contains("30 decisions") && page["then"].as_str().unwrap().contains("31 decisions"), "30 decisions and 320 tasks later, then one more, the banner is: {page}");
+    assert!(page["banner"].as_str().unwrap().contains("30 decisions") && page["then"].as_str().unwrap().contains("31 decisions") && page["anew"].as_str().unwrap().contains("31 decisions"), "30 decisions and 320 tasks later, then one more, the banner is: {page}");
 }
 
 #[test]
@@ -145,20 +145,68 @@ fn the_page_says_who_paused_and_what_is_not_pushed() {
     let agents = d.rpc("agents.list", json!({}));
     d.rpc("agent.control", json!({"by": "supervisor", "id": agents[0]["id"], "paused": true}));
     let Some(page) = d.page("words") else { return };
-    assert!(page["card"].as_str().unwrap().contains("Paused by the supervisor") && page["remote"] == "↑3 to push", "paused by the supervisor; main has 3 commits nobody pushed: {page}");
+    assert!(page["card"].as_str().unwrap().contains("Paused by the supervisor") && page["base"].as_str().unwrap().contains("This is the base branch. Everything is committed. 3 commits not pushed."), "paused by the supervisor; main has 3 commits nobody pushed: {page}");
     assert_eq!(page["people"], json!([["you", "you", "you", "you"], ["you", "claude · shop", "you", "bo"]]));
 }
 
-/// What an agent has on its own to-do list is on the page of the tasks, with the project it is of.
+/// What an agent has on its own to-do list is on the page of its work, and in the list by agent.
 #[test]
 fn the_page_shows_the_steps_of_an_agent() {
     let d = Daemon::new("steps");
     let items = json!([{"content": "Read the posts", "status": "completed"}, {"content": "Fix <the> dates", "status": "in_progress"}, {"content": "Test", "status": "pending"}]);
     d.hook("claude", "s-blog", "blog", json!({"hook_event_name": "PostToolUse", "tool_name": "mcp__ccd_turn__update_plan", "tool_use_id": "t1", "tool_input": {"items": items}, "tool_response": "Plan shown"}));
     let Some(page) = d.page("steps") else { return };
-    let (all, other) = (page["page"].as_str().unwrap(), page["other"].as_str().unwrap());
-    assert!(all.contains("1 of 3 done") && all.contains("Fix &lt;the&gt; dates") && all.contains("Nothing here yet"), "{all}");
-    assert!(other.contains("No agent has steps left") && !other.contains("dates"), "{other}");
+    let (one, blog, shop) = (page["page"].as_str().unwrap(), page["blog"].as_str().unwrap(), page["shop"].as_str().unwrap());
+    assert!(one.contains("Now step 2 of 3") && one.contains("done Read the posts now Fix &lt;the&gt; dates next Test"), "{one}");
+    assert!(blog.contains("At work 1") && blog.contains("step 2 of 3: Fix &lt;the&gt; dates") && !shop.contains("dates"), "{page}");
+}
+
+/// Every page opens by its address, and the addresses of the pages that were lead to where their
+/// content went; a branch shows all it changed.
+#[test]
+fn every_page_opens_and_so_do_the_old_addresses() {
+    let d = Daemon::new("pages");
+    let (blog, feed) = (d.dir.join("blog"), d.dir.join("feed"));
+    let git = |at: &Path, args: &[&str]| assert!(Command::new("git").args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).current_dir(at).status().unwrap().success());
+    git(&blog, &["worktree", "add", "-q", "../feed", "-b", "feed"]);
+    std::fs::write(feed.join("server/feed.ts"), "export const feed = 1;\n").unwrap();
+    git(&feed, &["add", "."]);
+    git(&feed, &["commit", "-qm", "Add the feed"]);
+    std::fs::write(feed.join("server/post.ts"), "export const a = 2;\n").unwrap();
+    d.hook("codex", "s-feed", "feed", json!({"hook_event_name": "UserPromptSubmit", "prompt": "Add a feed"}));
+    d.hook("codex", "s-feed", "feed", json!({"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_use_id": "e1", "tool_input": {"file_path": feed.join("server/post.ts")}}));
+    d.rpc("lock.freeze", json!({"by": "human", "resources": ["file:blog/server/post.ts"], "reason": "audit"}));
+    d.rpc("task.create", json!({"agent": "human", "title": "Write the changelog"}));
+    let Some(p) = d.page("pages") else { return };
+    let has = |page: &str, words: &[&str]| for w in words { assert!(p[page]["text"].as_str().unwrap().contains(w), "{page} has no {w:?}: {}", p[page]) };
+    has("home", &["By work By agent", "Add a feed", "Not taken yet", "Write the changelog"]);
+    has("activity", &["Activity", "Everything", "What you did", "1 more session only edited files"]);
+    has("files", &["Files", "Shared", "Locked", "All"]);
+    has("locked", &["post.ts", "frozen"]);
+    has("knowledge", &["Decisions & notes", "No decisions in force"]);
+    has("system", &["System"]);
+    has("agents", &["At work"]);
+    for (old, new) in [("agents", "home"), ("branches", "home"), ("work", "home"), ("affects", "files"), ("diff", "branch")] {
+        assert_eq!(p[old]["page"], new, "{old}");
+    }
+    assert!(p["agents"]["view"] == "agents" && p["diff"]["arg"] == p["tree"], "{p}");
+    has("branch", &["Add a feed", "Before it lands", "Everything committed 1 file is not", "Merges into main", "Meets"]);
+    let open = p["open"].as_str().unwrap();
+    assert!(open.contains("server/feed.ts new +1 yes") && open.contains("server/post.ts changed +1 −1 not yet") && open.contains("+export const feed = 1;") && open.contains("1 not in main yet"), "{open}");
+}
+
+/// The palette offers commands first and finds things once something is typed; what it finds it opens.
+#[test]
+fn the_palette_offers_commands_and_opens_what_it_finds() {
+    let d = Daemon::new("palette");
+    d.rpc("decision.record", json!({"agent": "human", "title": "Amounts are whole cents"}));
+    d.rpc("task.create", json!({"agent": "human", "title": "Write the changelog"}));
+    let Some(p) = d.page("palette") else { return };
+    let empty: Vec<&str> = p["empty"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+    assert!(empty[0] == "Do: Message everyone…" && empty.contains(&"Go to: Files") && empty.contains(&"Go to: System") && !empty.iter().any(|x| x.contains("cents")), "{empty:?}");
+    assert_eq!(p["found"], json!(["Decisions: Amounts are whole cents"]));
+    assert_eq!(p["open"], json!([p["id"]]));
+    assert_eq!(p["tasks"], json!(["Tasks: Write the changelog"]));
 }
 
 /// "Wake it with your answer" is an answer: the question does not go on waiting for one.
@@ -170,4 +218,24 @@ fn a_question_answered_by_waking_the_agent_is_answered() {
     d.hook("claude", "s-blog", "blog", json!({"hook_event_name": "SessionEnd"}));
     let Some(page) = d.page("answer") else { return };
     assert!(page["before"].as_str().is_some_and(|id| id.starts_with("asks:q")) && page["after"].is_null(), "{page}");
+}
+
+/// The first "Let my agent decide" asks which one, and says which looks after the others; from then on
+/// the button has its name, on every page.
+#[test]
+fn a_question_is_handed_to_the_agent_chosen_once() {
+    let d = Daemon::new("hand");
+    let agents = d.rpc("agents.list", json!({}));
+    for a in agents.as_array().unwrap() {
+        d.rpc("note.send", json!({"agent": a["id"], "to": "human", "text": "cents or decimals?"}));
+    }
+    assert_eq!(agents.as_array().unwrap().len(), 2, "one question of each: {agents}");
+    d.hook("claude", "s-mine", "shop", json!({"hook_event_name": "UserPromptSubmit", "prompt": "what needs me?"}));
+    d.hook("claude", "s-mine", "shop", json!({"hook_event_name": "PostToolUse", "tool_name": "mcp__state-operator__state_attention", "tool_use_id": "o1", "tool_input": {}}));
+    let Some(page) = d.page("hand") else { return };
+    let (at, after) = (page["at"].as_str().unwrap(), page["after"].as_str().unwrap());
+    assert!(at.contains("2 things need you") && at.contains("Your agent: not chosen yet") && at.contains("Let my agent decide") && at.contains("looks after the others for you"), "{page}");
+    assert!(after.contains("1 thing needs you") && after.contains("With your agent") && after.contains("Your agent: claude") && !after.contains("Let my agent decide"), "{page}");
+    assert!(agents.as_array().unwrap().iter().all(|a| a["id"] != page["offers"][0]), "the one that looks after the others comes first: {page}");
+    assert!(page["handed"] == page["offers"][0] && page["then"] == page["handed"] && page["later"] == page["handed"], "{page}");
 }

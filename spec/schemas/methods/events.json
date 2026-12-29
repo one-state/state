@@ -15,6 +15,12 @@
     },
     "since_ms": {
      "type": "integer"
+    },
+    "kinds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
     }
    }
   },
@@ -39,6 +45,16 @@
       "type": "string"
      },
      "agent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "to": {
       "anyOf": [
        {
         "type": "string"

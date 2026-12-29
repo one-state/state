@@ -520,6 +520,55 @@ writes the receipt `verified/PROVED`.
   its author did. The review ran git as agents do and found three commands after which they were not
   (findings 32 and 33, both fixed).
 
+## Eleventh round: landing, and a hook without an answer
+
+On 2026-12-29, after State 0.9.1, two of the decisions that came in since the tenth round were proved,
+in the new crates `guarantees/landing` and `guarantees/fallback`, on branch `rattle/eleventh`. The
+rest of what came in since (about 31,000 lines: `state land`, `state check`, recalls, hooks for nine
+agents) was looked at first; what it decides is mostly judged by names, and those judgements have no
+exact statement to prove (`NEXT.md`).
+
+- **`state land` (guarantee 12).** `Landing::need` decided, in one function full of git calls,
+  whether the merged state has to be checked before main moves. The decision is now `landing::step`
+  over seven facts that `need` gathers (a debt, a pass that counts, a check known, a base, something
+  landed, the check ran in this call, judging on) and `landing::judged` after the judgement by names;
+  `landing::counts` says whether a pass counts. `need` moves a branch only in the arms of
+  `Step::Land`. Proved: it lands without a check only where its work was seen as it is and nothing
+  landed, or after a clear judgement; and where that holds, it does not check in vain.
+- **A hook State can't answer (guarantee 13).** `fallback::answer`, unchanged: for every kind and
+  event the answer is none, `{}` or an explicit allow or continue; each agent that reads a missing
+  answer as a refusal gets the allow it needs.
+
+Nothing was wrong. The rule that a landing leaves out a check after judging only for a clear verdict
+was held by a `debug_assert` that release builds leave out; it was so, and is now a theorem.
+
+Rattle refuses 18 broken versions (11 of `landing`, 7 of `fallback`). The tests catch all 10 broken
+versions of the code around them, the last (a pass from before a failed check still counted) only
+after a test of just that was added: the first run let it through. On all 256 combinations of facts
+`step` and `judged` decide as `need` did, and the tests that land real branches pass unchanged.
+
+`tools/prove.sh` builds all fourteen crates of `guarantees/` and the locks crate, with no axioms, and
+writes the receipt `verified/PROVED`.
+
+**What it proves, and what stays tested.**
+
+| | Proved | Tested |
+|---|---|---|
+| 12 | when `state land` leaves out a check, and that it doesn't check in vain | whether a pass speaks for the branch's work (`Passed::holds`, from the reflog), whether one check speaks for another (`broken::speaks_for`), what landed concerns the branch (`light/judge.rs`, by names) |
+| 13 | the answer given in State's place, for every kind and event | that every path without an answer prints it; that `answer_to` reads the event right |
+
+**Where the plan was off.**
+
+- `broken::speaks_for` was to be proved too. Its rule is its own definition (the passed check's words
+  are among the asked one's, and the asked one has no option of its own), over `split_whitespace`,
+  `rfind` and closures; a proof would restate it, and a byte loop to make it provable would change the
+  code that every landing runs. It stays tested, and the theorem of `step` holds whatever it answers.
+- `Landing::need` had to ask git for the commit a branch began from before knowing whether it would
+  need it. That costs one `git rev-list` and one `git merge-base` where the check runs anyway.
+- A `match` on pairs of texts with `|` patterns, `fallback::answer` as it was, goes through Rattle
+  unchanged. The default tactic proved five of its six statements; the sixth, that an agent it doesn't
+  name gets no answer, needed a proof that each other way compared the kind with a name it found.
+
 ## Next
 
 See [`NEXT.md`](NEXT.md).

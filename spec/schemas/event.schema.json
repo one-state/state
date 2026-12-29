@@ -1844,12 +1844,47 @@
     },
     "by": {
      "type": "string"
+    },
+    "to": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
     }
    },
    "required": [
     "type",
     "id",
     "until",
+    "by"
+   ]
+  },
+  "body_assistant_chosen": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "const": "assistant_chosen"
+    },
+    "by": {
+     "type": "string"
+    },
+    "agent": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "type",
     "by"
    ]
   },
@@ -2086,6 +2121,9 @@
     },
     {
      "$ref": "#/$defs/body_snoozed"
+    },
+    {
+     "$ref": "#/$defs/body_assistant_chosen"
     },
     {
      "$ref": "#/$defs/body_forgotten"

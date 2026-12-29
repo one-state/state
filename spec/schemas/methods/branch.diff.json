@@ -12,6 +12,9 @@
     },
     "agent": {
      "type": "string"
+    },
+    "since": {
+     "type": "string"
     }
    }
   },
