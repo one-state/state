@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 /// Operations that must not be acknowledged before the log holds them.
 const DURABLE: &[&str] = &[
     "claim.acquire", "claim.release", "task.create", "task.claim", "task.update", "decision.record", "decision.status", "memory.remember", "memory.status",
-    "agent.control", "lock.freeze", "note.send", "conflict.resolve", "conflict.open", "edge.add", "edge.remove", "attention.snooze",
+    "agent.control", "lock.freeze", "note.send", "conflict.resolve", "conflict.open", "edge.add", "edge.remove", "attention.snooze", "assistant.choose",
     "recall.open", "recall.close",
 ];
 
@@ -34,7 +34,7 @@ const DURABLE: &[&str] = &[
 /// everything else is answered from the local replica, and hook facts flow through the outbox.
 pub const FORWARD: &[&str] = &[
     "intent.set", "claim.acquire", "claim.release", "task.create", "task.claim", "task.update", "decision.record", "decision.status", "memory.remember", "memory.status",
-    "edge.add", "edge.remove", "conflict.resolve", "conflict.open", "note.send", "state.report", "agent.control", "agent.wake", "attention.snooze", "lock.freeze",
+    "edge.add", "edge.remove", "conflict.resolve", "conflict.open", "note.send", "state.report", "agent.control", "agent.wake", "attention.snooze", "assistant.choose", "lock.freeze",
     "recall.open", "recall.close",
 ];
 
@@ -290,6 +290,7 @@ fn call_inner(engine: &Arc<Engine>, method: &str, p: &Value) -> R {
         "state.value" => Ok(crate::digest::value(engine, p["days"].as_f64().unwrap_or(7.0))),
         "attention" => attention(engine, p),
         "attention.snooze" => snooze(engine, p),
+        "assistant.choose" => choose(engine, p),
         "digest" => digest(engine, p),
         "feed.take" => feed(engine, p),
         "view.agent" => agent_page(engine, p),
@@ -724,9 +725,66 @@ fn asked_to_wake(engine: &Engine, agent: &str) -> String {
 
 fn snooze(engine: &Engine, p: &Value) -> R {
     let by = operator(engine, p)?;
-    let hours = p["hours"].as_f64().unwrap_or(4.0).clamp(0.1, 24.0 * 14.0);
-    engine.commit(&by, None, vec![Body::Snoozed { id: req(p, "id")?.to_string(), until: now_ms() + (hours * 3600_000.0) as Ms, by: by.clone() }])?;
-    Ok(json!({"ok": true}))
+    let id = req(p, "id")?.to_string();
+    let Some(to) = ps(p, "to") else {
+        let until = until(p, 4.0);
+        engine.commit(&by, None, vec![Body::Snoozed { id, until, by: by.clone(), to: None }])?;
+        return Ok(json!({"ok": true}));
+    };
+    // handed to an agent of theirs: it gets the item as their word, and it is theirs again if it is not settled in time
+    if !by.starts_with("human") {
+        return Err("only the human hands on what waits for them".into());
+    }
+    let to = one_agent(engine, to)?;
+    let item = crate::attention::all_items(engine).into_iter().find(|i| i["id"] == id.as_str()).ok_or("this is settled already, or it is not known")?;
+    if item["agents"].as_array().is_some_and(|a| a.iter().any(|a| *a == to.as_str())) {
+        return Err("it is about this agent's own work: hand it to another one, or answer it yourself".into());
+    }
+    if !engine.read(|s| s.session_open(&to)) {
+        return Err("that agent's session has ended".into());
+    }
+    let bodies = vec![
+        Body::Note { from: by.clone(), to: Some(to.clone()), text: handing(&item), report: false },
+        Body::Snoozed { id, until: until(p, 1.0), by: by.clone(), to: Some(to.clone()) },
+    ];
+    engine.commit(&by, None, bodies)?;
+    let idle = engine.read(|s| s.agents.get(&to).is_some_and(|a| a.status != "active"));
+    Ok(json!({"ok": true, "to": to, "idle": idle}))
+}
+
+/// The human says which of their agents decides what they hand over; without `id`, none any more.
+/// It stays so until they say otherwise, whatever restarts.
+fn choose(engine: &Engine, p: &Value) -> R {
+    // (not `operator`: it would take an agent that calls for its human)
+    let by = ps(p, "by").map(|by| Ok(by.to_string())).unwrap_or_else(|| caller(engine, p))?;
+    if !by.starts_with("human") {
+        return Err("only the human says which agent decides for them".into());
+    }
+    let agent = ps(p, "id").map(|id| one_agent(engine, id)).transpose()?;
+    if agent.as_ref().is_some_and(|a| !engine.read(|s| s.session_open(a))) {
+        return Err("that agent's session has ended".into());
+    }
+    if engine.read(|s| s.chosen.get(&by) != agent.as_ref()) {
+        engine.commit(&by, None, vec![Body::AssistantChosen { by: by.clone(), agent: agent.clone() }])?;
+    }
+    Ok(json!({"ok": true, "agent": agent}))
+}
+
+/// Until when an attention item is put off.
+fn until(p: &Value, hours: f64) -> Ms {
+    now_ms() + (p["hours"].as_f64().unwrap_or(hours).clamp(0.1, 24.0 * 14.0) * 3600_000.0) as Ms
+}
+
+/// What the agent reads that the human hands an item to. What other agents wrote is in quotes in it.
+fn handing(item: &Value) -> String {
+    let text = |k: &str| item[k].as_str().unwrap_or("");
+    let question = text("id").strip_prefix("asks:").zip(item["agents"][0].as_str());
+    let settle = match question {
+        Some((q, agent)) => format!("Answer with state_tell to {agent} (server state-operator), then state_resolve {q}."),
+        None => format!("state_attention shows it as {} with the calls that settle it.", text("id")),
+    };
+    let detail = Some(text("detail")).filter(|d| !d.is_empty()).map(|d| format!(" {}", line(d, 1_200))).unwrap_or_default();
+    format!("Decide this for me. {}: {}{detail} {settle} Look at the project, its decisions and what I told you before. If only I can know it, or it costs money or cannot be undone, do not guess: ask me. Tell me in your next message what you decided and why.", text("kind"), line(text("title"), 400))
 }
 
 /// A human (or supervisor) lock: agents with hooks are blocked from editing it. It is held as

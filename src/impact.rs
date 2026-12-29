@@ -103,8 +103,27 @@ impl<'a> Map<'a> {
         self.s.changes_of(r).find(|cc| cc.ts >= self.since && cc.stands())
     }
 
-    fn change(&self, r: &str) -> Value {
-        json!(self.changed(r).map(|cc| json!({"by": cc.agent.as_deref().map(|a| self.label(a)), "diff": summarize_diff(&cc.removed, &cc.added), "ts": cc.ts})))
+    /// All of them, the latest first: each branch may have changed it its own way.
+    fn changes(&self, r: &str) -> Vec<&'a ContractChange> {
+        self.s.changes_of(r).filter(|cc| cc.ts >= self.since && cc.stands()).collect()
+    }
+
+    /// The one `agent` made to `r`, itself or through a subagent of its session.
+    fn changed_by(&self, r: &str, agent: &str) -> Option<&'a ContractChange> {
+        let tree = self.s.agents.get(agent).and_then(|a| a.worktree.as_deref());
+        self.changes(r).into_iter().find(|cc| match cc.agent.as_deref() {
+            Some(by) => self.family(by) == self.family(agent),
+            None => tree.is_some() && cc.worktree.as_deref() == tree,
+        })
+    }
+
+    /// A session and its own subagents are one piece of work, not several parties.
+    fn family(&self, agent: &str) -> String {
+        self.s.agents.get(agent).map(|g| format!("{}:{}", g.kind, g.family())).unwrap_or_else(|| agent.to_string())
+    }
+
+    fn told(&self, cc: Option<&ContractChange>) -> Value {
+        json!(cc.map(|cc| json!({"by": cc.agent.as_deref().map(|a| self.label(a)), "diff": summarize_diff(&cc.removed, &cc.added), "ts": cc.ts})))
     }
 
     fn conflicts(&self, r: &str) -> impl Iterator<Item = &'a Conflict> + '_ {
@@ -164,16 +183,16 @@ impl<'a> Map<'a> {
     fn links(&self, flight: &BTreeSet<&str>) -> (Vec<Value>, usize) {
         // which resources have an open problem that involves an agent
         let open: HashSet<(&str, &str)> = self.open_problems().flat_map(|c| c.resources.iter().flat_map(|r| c.agents.iter().map(|a| (r.as_str(), a.as_str())))).collect();
-        // a session and its own subagents are one piece of work, not two parties
-        let family = |x: &str| self.s.agents.get(x).map(|g| format!("{}:{}", g.kind, g.family())).unwrap_or_else(|| x.to_string());
         let mut meetings = self.meetings(flight);
-        meetings.retain(|m| family(&m.a) != family(&m.b));
+        meetings.retain(|m| self.family(&m.a) != self.family(&m.b));
         let total = meetings.len();
-        meetings.sort_by_cached_key(|m| self.urgency(&m.r, open.contains(&(m.r.as_str(), m.b.as_str()))));
+        // the change that is `a`'s; of two who both edit the file, whoever's changed its API
+        let change = |m: &Meeting| self.changed_by(&m.r, &m.a).or_else(|| if m.how_b == "edits" && m.d == m.r { self.changed_by(&m.r, &m.b) } else { None });
+        meetings.sort_by_cached_key(|m| urgency(change(m), open.contains(&(m.r.as_str(), m.b.as_str()))));
         let links = meetings.iter().take(LINKS_MAX).map(|m| {
             // only the problems that involve the affected agent
             let conflicts: Vec<Value> = self.conflicts(&m.r).filter(|c| c.agents.contains(&m.b)).map(brief).collect();
-            json!({"repo": repo_of(&m.r), "aid": m.a, "bid": m.b, "a": self.label(&m.a), "how_a": m.how_a, "r": bare(&m.r), "via": m.via, "d": bare(&m.d), "b": self.label(&m.b), "how_b": m.how_b, "same": m.d == m.r, "change": self.change(&m.r), "conflicts": conflicts})
+            json!({"repo": repo_of(&m.r), "aid": m.a, "bid": m.b, "a": self.label(&m.a), "how_a": m.how_a, "r": bare(&m.r), "via": m.via, "d": bare(&m.d), "b": self.label(&m.b), "how_b": m.how_b, "same": m.d == m.r, "change": self.told(change(m)), "conflicts": conflicts})
         });
         (links.collect(), total)
     }
@@ -184,7 +203,7 @@ impl<'a> Map<'a> {
         let mut files: Vec<&str> = flight.iter().copied().collect();
         files.sort_by_cached_key(|r| {
             let written = self.s.touches.get(*r).and_then(|by| by.values().map(|t| t.last_write).max()).unwrap_or(0);
-            (self.urgency(r, open.contains(r)), -written)
+            (urgency(self.changed(r), open.contains(r)), -written)
         });
         files.truncate(FILES_MAX);
         files.into_iter().map(|r| self.sheet(r)).collect()
@@ -201,7 +220,8 @@ impl<'a> Map<'a> {
             "readers": people("read"),
             "planners": people("plans to change"),
             "claims": s.claims.values().filter(|c| lock_covers(&c.resource, r)).map(|c| json!({"agent": self.label(&c.agent), "mode": c.mode, "reason": c.reason})).collect::<Vec<_>>(),
-            "change": self.change(r),
+            "change": self.told(self.changed(r)),
+            "changes": self.changes(r).into_iter().map(|cc| self.told(Some(cc))).collect::<Vec<_>>(),
             "dependents": self.dependents(r).into_iter().map(|(d, via)| json!({"res": bare(&d), "via": via, "agents": agents(&d)})).collect::<Vec<_>>(),
             "dependencies": self.idx.read().unwrap().dependencies(r).into_iter().map(|d| json!({"res": bare(&d.resource), "via": d.via})).collect::<Vec<_>>(),
             "decisions": s.decisions.values().filter(|d| d.status == "active" && d.scope.iter().any(|x| x == r)).map(|d| json!({"id": d.id, "title": d.title})).collect::<Vec<_>>(),
@@ -213,12 +233,11 @@ impl<'a> Map<'a> {
     fn open_problems(&self) -> impl Iterator<Item = &'a Conflict> {
         self.s.conflicts.values().filter(|c| c.status == "open")
     }
+}
 
-    /// What comes first: an open problem, then a changed API, the latest change first, then the rest.
-    fn urgency(&self, r: &str, open: bool) -> (u8, Ms) {
-        let changed = self.changed(r).map(|cc| cc.ts);
-        (if open { 0 } else if changed.is_some() { 1 } else { 2 }, -changed.unwrap_or(0))
-    }
+/// What comes first: an open problem, then a changed API, the latest change first, then the rest.
+fn urgency(change: Option<&ContractChange>, open: bool) -> (u8, Ms) {
+    (if open { 0 } else if change.is_some() { 1 } else { 2 }, -change.map(|cc| cc.ts).unwrap_or(0))
 }
 
 fn brief(c: &Conflict) -> Value {

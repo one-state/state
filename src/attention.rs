@@ -26,9 +26,21 @@ pub fn queue_in(engine: &Engine, s: &State, labels: &BTreeMap<String, String>) -
     fold_leftovers(items_in(engine, s, labels)).into_iter().filter(|v| awake(s, v, now)).collect()
 }
 
-/// Whether an item is to be shown now (it was not put off, or its time has come).
+/// Whether an item is to be shown now (it was not put off, or its time has come). One that the human
+/// handed to an agent stays in sight.
 fn awake(s: &State, v: &Value, now: Ms) -> bool {
-    v["id"].as_str().and_then(|id| s.snoozed.get(id)).map(|until| *until <= now).unwrap_or(true)
+    let Some(id) = v["id"].as_str() else { return true };
+    s.snoozed.get(id).is_none_or(|until| *until <= now) || s.handed.contains_key(id)
+}
+
+/// What the human handed to an agent (`attention.snooze` with `to`) does not ask for them until its
+/// time is over: `handed` says who has it and until when.
+fn hand(s: &State, labels: &BTreeMap<String, String>, v: &mut Value, now: Ms) {
+    let Some(id) = v["id"].as_str() else { return };
+    let (Some(to), Some(until)) = (s.handed.get(id), s.snoozed.get(id).filter(|until| **until > now)) else { return };
+    let name = labels.get(to).cloned().unwrap_or_else(|| s.agent_label(to));
+    v["handed"] = json!({"to": to, "name": name, "until": until});
+    v["severity"] = json!("info");
 }
 
 /// How many of a repository's leftovers its line carries; `all_items` has every one.
@@ -37,7 +49,7 @@ const LEFTOVERS_MAX: usize = 100;
 /// Items nobody has worked on for hours and that are not urgent, folded per repository; and so what
 /// agents only report.
 pub(crate) fn fold_leftovers(items: Vec<Value>) -> Vec<Value> {
-    let (old, mut out): (Vec<Value>, Vec<Value>) = items.into_iter().partition(|v| v["repo"].is_string() && (v["kind"] == REPORTS || v["dormant"] == true && v["severity"] == "info"));
+    let (old, mut out): (Vec<Value>, Vec<Value>) = items.into_iter().partition(|v| v["repo"].is_string() && v["handed"].is_null() && (v["kind"] == REPORTS || v["dormant"] == true && v["severity"] == "info"));
     let mut by_repo: BTreeMap<(bool, String), Vec<Value>> = BTreeMap::new();
     for v in old {
         by_repo.entry((v["kind"] == REPORTS, v["repo"].as_str().unwrap_or("").to_string())).or_default().push(v);
@@ -109,6 +121,7 @@ pub fn items_in(engine: &Engine, s: &State, labels: &BTreeMap<String, String>) -
     // every item can be put off; snoozed ones stay hidden until their time
     let mut shown: Vec<Value> = out.into_iter().map(|item| item.v).filter(|v| awake(s, v, desk.now)).collect();
     for v in &mut shown {
+        hand(s, labels, v, desk.now);
         let later = act("Later", "attention.snooze", json!({"id": v["id"], "hours": 4}));
         if let Some(actions) = v["actions"].as_array_mut() {
             actions.push(later);

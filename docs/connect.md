@@ -107,7 +107,7 @@ tells you to use `state join` instead.
 
 ### With a link: `state join`
 
-In the dashboard, "Add machine" gives a ready command. On the server, you can make the same
+In the dashboard, "Add a machine" (click the line at the bottom of the sidebar) gives a ready command. On the server, you can make the same
 thing with the CLI (see [Self-hosting](self-host.md)):
 
 ```bash

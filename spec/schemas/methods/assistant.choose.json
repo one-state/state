@@ -1,0 +1,50 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/one-state/state/spec/schemas/methods/assistant.choose.json",
+ "title": "State protocol 0.1: assistant.choose",
+ "description": "See spec/methods.md. $defs.params validates the call's params, $defs.result the result inside {ok: true, result}.",
+ "$defs": {
+  "params": {
+   "type": "object",
+   "properties": {
+    "agent": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "cwd": {
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "by": {
+     "type": "string"
+    }
+   }
+  },
+  "result": {
+   "type": "object",
+   "properties": {
+    "ok": {
+     "const": true
+    },
+    "agent": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "ok",
+    "agent"
+   ]
+  }
+ }
+}

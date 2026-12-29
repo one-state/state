@@ -195,9 +195,9 @@ pub fn graph(idx: &RwLock<Index>, s: &State) -> Value {
 }
 
 pub fn snapshot(engine: &Engine) -> Value {
-    let (stats, traces) = {
+    let (stats, traces, assistants) = {
         let live = engine.live.lock().unwrap();
-        (live.agents.clone(), live.traces.iter().take(150).cloned().collect::<Vec<_>>())
+        (live.agents.clone(), live.traces.iter().take(150).cloned().collect::<Vec<_>>(), live.operators.keys().cloned().collect::<Vec<_>>())
     };
     let metrics = metrics(engine);
     let mut out = engine.survey(|s| {
@@ -262,6 +262,10 @@ pub fn snapshot(engine: &Engine) -> Value {
         })
     });
     out["traces"] = json!(traces);
+    // the sessions that look over the others for the human (feed.rs)
+    out["assistants"] = json!(assistants);
+    // and the one each person chose to decide for them
+    out["chosen"] = engine.read(|s| json!(s.chosen));
     out["metrics"] = metrics;
     out["wakes"] = json!(engine.wakes.lock().unwrap().runs.values().cloned().collect::<Vec<_>>());
     out
@@ -336,14 +340,20 @@ pub fn agent_view(engine: &Engine, id: &str) -> Value {
 
 /// A link of the impact map as `me` sees it: whom its work affects, or whose affects it.
 fn coupling(link: &Value, me: &str) -> Option<Value> {
-    let (direction, other) = if link["a"] == me { ("affects", &link["b"]) } else if link["b"] == me { ("affected by", &link["a"]) } else { return None };
+    let (mut direction, other, id) = if link["a"] == me { ("affects", &link["b"], &link["bid"]) } else if link["b"] == me { ("affected by", &link["a"], &link["aid"]) } else { return None };
+    // of two who edit one file, the one that changed its API affects the other
+    if link["same"] == true && link["change"]["by"].is_string() && link["change"]["by"] == *other {
+        direction = "affected by";
+    } else if link["same"] == true && link["change"]["by"] == me {
+        direction = "affects";
+    }
     let state = match link["conflicts"].get(0) {
         Some(c) if c["status"] == "open" => "not adapted yet",
         Some(_) => "adapted",
         None if link["change"].is_null() => "no change yet",
         None => "changed",
     };
-    Some(json!({"direction": direction, "agent": other, "file": link["r"], "dependent": link["d"], "via": link["via"], "state": state, "change": link["change"]}))
+    Some(json!({"direction": direction, "agent": other, "id": id, "file": link["r"], "dependent": link["d"], "via": link["via"], "state": state, "change": link["change"]}))
 }
 
 /// What an agent was told lately, and what it did right after. `events`: its own, the latest first.
