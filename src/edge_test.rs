@@ -345,7 +345,7 @@ fn work_that_arrives_late_keeps_its_time() {
     let at = |min: i64| crate::model::TEST_NOW.with(|t| t.set(Some(now - min * 60_000)));
     // the team's last step, then an hour of work here without the server, then the line comes back
     at(40);
-    e.commit("system", None, vec![Body::Snoozed { id: "x".into(), until: 0, by: "system".into() }]).unwrap();
+    e.commit("system", None, vec![Body::Snoozed { id: "x".into(), until: 0, by: "system".into(), to: None }]).unwrap();
     for min in [60, 30, 10] {
         at(min);
         hook(&a, &here, "UserPromptSubmit", json!({"prompt": format!("{min} min ago")}));

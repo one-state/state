@@ -1,0 +1,9 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Guarantee 13: a hook State cannot answer never stops the agent. Building it checks every
+# proof.
+rattle_library(
+    name = "fallback",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

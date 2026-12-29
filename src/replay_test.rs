@@ -199,7 +199,7 @@ fn a_skipped_event_is_counted_and_shown() {
 fn an_event_skipped_once_is_missed_until_it_can_be_read() {
     let d = crate::scratch::dir("skipped-again");
     let e = crate::engine::Engine::open(&d).unwrap();
-    e.commit("human", None, vec![Body::Snoozed { id: "x".into(), until: 0, by: "human".into() }]).unwrap();
+    e.commit("human", None, vec![Body::Snoozed { id: "x".into(), until: 0, by: "human".into(), to: None }]).unwrap();
     let task = crate::rpc::call(&e, "task.create", &json!({"title": "keep me", "by": "human"})).unwrap()["id"].as_str().unwrap().to_string();
     drop(e);
     let db = rusqlite::Connection::open(d.join("state.db")).unwrap();
@@ -239,7 +239,7 @@ fn postgres_remembers_what_it_could_not_read() {
     other.execute("DELETE FROM state_snapshots WHERE ws=$1", &[&ws]).unwrap();
     let e = open();
     assert_eq!(e.skipped, 1);
-    e.commit("human", None, vec![Body::Snoozed { id: "x".into(), until: 0, by: "human".into() }]).unwrap();
+    e.commit("human", None, vec![Body::Snoozed { id: "x".into(), until: 0, by: "human".into(), to: None }]).unwrap();
     e.snapshot_now();
     wait();
     let e = open();
@@ -437,7 +437,8 @@ fn record_the_replay_log() {
         Body::ConflictJoined { id: conflict.clone(), agent: agents[2].clone() },
         Body::ConflictChecked { id: conflict.clone(), agent: a1.clone(), verdict: "missing".into(), evidence: "still calls f0".into() },
         Body::ConflictResolved { id: conflict.clone(), by: "human".into(), note: "done".into() },
-        Body::Snoozed { id: conflict, until: now + 3_600_000, by: "human".into() },
+        Body::Snoozed { id: conflict, until: now + 3_600_000, by: "human".into(), to: Some(a0.clone()) },
+        Body::AssistantChosen { by: "human".into(), agent: Some(a0.clone()) },
         Body::AgentControl { agent: a1.clone(), paused: true, by: "human".into(), reason: "wait for the migration".into() },
         Body::Wake { agent: a1.clone(), by: "human".into(), text: "go on".into(), phase: "requested".into(), detail: String::new() },
         Body::WakeRequested(crate::wakes::Request { agent: a1.clone(), by: crate::wakes::Operator::check("human").unwrap(), text: "go on".into() }),

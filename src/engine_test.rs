@@ -740,7 +740,7 @@ fn a_copy_that_went_back_is_the_one_a_restart_finds() {
     let e = Engine::open_edge(&d.0, "laptop").unwrap();
     let at = |version: Seq, id: &str| {
         let mut s = State::default();
-        s.apply(&Event { seq: version, ts: 1, v: 1, actor: "human".into(), idem: None, cause: None, body: Body::Snoozed { id: id.into(), until: 9, by: "human".into() } });
+        s.apply(&Event { seq: version, ts: 1, v: 1, actor: "human".into(), idem: None, cause: None, body: Body::Snoozed { id: id.into(), until: 9, by: "human".into(), to: None } });
         s
     };
     e.replace_state(at(100, "before"));
@@ -759,7 +759,7 @@ fn what_a_copy_never_had_is_not_missed() {
     let d = Dir::new("copy-damaged");
     let e = Engine::open_edge(&d.0, "laptop").unwrap();
     let mut s = State::default();
-    s.apply(&Event { seq: 500, ts: 1, v: 1, actor: "human".into(), idem: None, cause: None, body: Body::Snoozed { id: "x".into(), until: 9, by: "human".into() } });
+    s.apply(&Event { seq: 500, ts: 1, v: 1, actor: "human".into(), idem: None, cause: None, body: Body::Snoozed { id: "x".into(), until: 9, by: "human".into(), to: None } });
     e.replace_state(s);
     e.snapshot_now();
     drop(e);

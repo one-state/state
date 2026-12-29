@@ -125,6 +125,9 @@ pub fn diff(engine: &Engine, p: &Value) -> R {
         }
     };
     let w = engine.read(|s| s.worktrees.get(&wt).cloned()).ok_or("unknown worktree")?;
+    if ps(p, "since") == Some("base") {
+        return whole(engine, &w);
+    }
     let mut patch = git(engine, &wt, &["diff", "HEAD", "--no-color"])?;
     let truncated = patch.len() > PATCH_MAX;
     if truncated {
@@ -134,6 +137,47 @@ pub fn diff(engine: &Engine, p: &Value) -> R {
     let untracked: Vec<String> = crate::git::names(&git(engine, &wt, &["ls-files", "--others", "--exclude-standard", "-z"])?).collect();
     let stat = git(engine, &wt, &["diff", "HEAD", "--stat", "--no-color"])?;
     Ok(json!({"worktree": wt, "branch": w.branch, "name": w.name, "agent": w.agent, "stat": stat, "patch": patch, "truncated": truncated, "untracked": untracked}))
+}
+
+/// All a branch changed since it left its base, committed or not: a line for each file, and the patch.
+fn whole(engine: &Engine, w: &crate::model::Worktree) -> R {
+    const PATCH_MAX: usize = 400_000;
+    /// a new file longer than this is named, not shown
+    const NEW_MAX: u64 = 64_000;
+    let wt = &w.path;
+    let from = match w.base.as_str() {
+        "" => "HEAD".to_string(),
+        base => git(engine, wt, &["merge-base", base, "HEAD"])?.trim().to_string(),
+    };
+    let open: Vec<String> = crate::git::names(&git(engine, wt, &["diff", "HEAD", "--name-only", "--no-renames", "-z"])?).collect();
+    let new: Vec<String> = crate::git::names(&git(engine, wt, &["diff", &from, "--name-only", "--no-renames", "--diff-filter=A", "-z"])?).collect();
+    let gone: Vec<String> = crate::git::names(&git(engine, wt, &["diff", &from, "--name-only", "--no-renames", "--diff-filter=D", "-z"])?).collect();
+    let mut patch = git(engine, wt, &["diff", &from, "--no-color", "--no-renames", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"])?;
+    let mut files: Vec<Value> = crate::git::names(&git(engine, wt, &["diff", &from, "--numstat", "--no-renames", "-z"])?)
+        .filter_map(|l| {
+            // (a binary file has "-" for its lines)
+            let [add, del, path] = l.splitn(3, '\t').collect::<Vec<_>>()[..] else { return None };
+            let what = if new.iter().any(|f| f == path) { "new" } else if gone.iter().any(|f| f == path) { "deleted" } else { "changed" };
+            Some(json!({"path": path, "what": what, "add": add.parse::<u32>().ok(), "del": del.parse::<u32>().ok(), "committed": !open.iter().any(|f| f == path)}))
+        })
+        .collect();
+    let root = std::path::PathBuf::from(engine.real(wt));
+    for path in crate::git::names(&git(engine, wt, &["ls-files", "--others", "--exclude-standard", "-z"])?).take(200) {
+        let at = root.join(&path);
+        // (a link may lead out of the repository)
+        let text = std::fs::symlink_metadata(&at).ok().filter(|m| m.is_file() && m.len() <= NEW_MAX).and_then(|_| std::fs::read_to_string(&at).ok());
+        if let Some(text) = &text {
+            patch.push_str(&format!("diff --git a/{path} b/{path}\nnew file\n--- /dev/null\n+++ b/{path}\n"));
+            text.lines().for_each(|l| patch.push_str(&format!("+{l}\n")));
+        }
+        files.push(json!({"path": path, "what": "new", "add": text.map(|t| t.lines().count()), "del": null, "committed": false}));
+    }
+    let truncated = patch.len() > PATCH_MAX;
+    if truncated {
+        let cut = (0..=PATCH_MAX).rev().find(|i| patch.is_char_boundary(*i)).unwrap_or(0);
+        patch.truncate(cut);
+    }
+    Ok(json!({"worktree": wt, "branch": w.branch, "name": w.name, "agent": w.agent, "base": w.base, "from": from, "files": files, "patch": patch, "truncated": truncated}))
 }
 
 /// `state up`: index every worktree of the repository here and show what State sees.
@@ -150,7 +194,7 @@ pub fn scan(engine: &Arc<Engine>, p: &Value) -> R {
         if !bodies.is_empty() {
             let _ = engine.commit("git", None, bodies);
         }
-        // on the dashboard's Branches page before any agent comes
+        // on the dashboard before any agent comes
         engine.request_scan(&i.toplevel);
         worktrees.push(json!({"branch": i.branch, "path": i.toplevel}));
     }

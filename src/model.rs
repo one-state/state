@@ -265,11 +265,20 @@ pub enum Body {
         agent: String,
         text: String,
     },
-    /// Hide an attention item until a time.
+    /// Hide an attention item until a time, or have an agent of the human's settle it until then.
     Snoozed {
         id: String,
         until: Ms,
         by: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// The human `by` said which of their agents decides for them what they hand over; without
+    /// `agent`, none does any more.
+    AssistantChosen {
+        by: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     /// What sessions left behind that ended before a time (`over_since`) leaves the state.
     /// The log keeps all of it.
@@ -343,6 +352,7 @@ impl Body {
             Body::WakeRequested(_) => "wake_requested",
             Body::Asked { .. } => "asked",
             Body::Snoozed { .. } => "snoozed",
+            Body::AssistantChosen { .. } => "assistant_chosen",
             Body::Forgotten { .. } => "forgotten",
             Body::Recalled { .. } => "recalled",
             Body::RecallClosed { .. } => "recall_closed",
@@ -957,6 +967,12 @@ pub struct State {
     /// attention item id -> hidden until
     #[serde(default)]
     pub snoozed: BTreeMap<String, Ms>,
+    /// attention item id -> the agent the human handed it to, as long as it is in `snoozed`
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub handed: BTreeMap<String, String>,
+    /// person -> the agent that decides for them what they hand over
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chosen: BTreeMap<String, String>,
     /// the ids projects had, and the one each has now (`renamed.rs`)
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub renamed: BTreeMap<String, String>,
@@ -1442,9 +1458,16 @@ impl State {
                 }
             }
             Body::Wake { .. } | Body::WakeRequested(_) => {}
-            Body::Snoozed { id, until, .. } => {
+            Body::Snoozed { id, until, to, .. } => {
                 self.snoozed.retain(|_, u| *u > ts);
                 self.snoozed.insert(id.clone(), *until);
+                self.handed.remove(id);
+                self.handed.extend(to.iter().map(|to| (id.clone(), to.clone())));
+                self.handed.retain(|id, _| self.snoozed.contains_key(id));
+            }
+            Body::AssistantChosen { by, agent } => {
+                self.chosen.remove(by);
+                self.chosen.extend(agent.iter().map(|agent| (by.clone(), agent.clone())));
             }
             Body::AgentControl { agent, paused, by, reason } => {
                 if let Some(a) = self.agents.get_mut(agent) {

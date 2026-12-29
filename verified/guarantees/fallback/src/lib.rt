@@ -1,0 +1,26 @@
+//! Guarantee 13: what an agent's hook answers when State has nothing to say, is unsure or is not
+//! there, from `src/fallback.rs`, with its theorems as contracts. The body is State's, character for
+//! character (`src/landing_test.rs` in State checks this).
+
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn answer(kind: &str, event: &str) -> &'static str
+    ensures never_refuses { specs.Allows result.now }
+    ensures antigravity_tools_go_on { kind.now ≡ specs.ANTIGRAVITY → event.now ≡ specs.PRE_TOOL_USE → result.now ≡ specs.DECISION_ALLOW }
+    ensures grok_permissions_are_given { specs.Grok kind.now → specs.Permission event.now → result.now ≡ specs.PERMISSION_ALLOW }
+    ensures grok_prompts_go_on { specs.Grok kind.now → event.now ≡ specs.BEFORE_PROMPT → result.now ≡ specs.CONTINUE }
+    ensures an_unread_event_gets_both { specs.Grok kind.now → event.now ≡ specs.EMPTY → result.now ≡ specs.BOTH }
+    ensures others_need_no_answer { (kind.now ≡ specs.ANTIGRAVITY → ⊥) → (specs.Grok kind.now → ⊥) → result.now ≡ specs.EMPTY }
+{
+    match (kind, event) {
+        ("antigravity", "PreToolUse") => r#"{"decision":"allow"}"#,
+        ("antigravity", _) => "{}",
+        ("grok" | "cursor", "preToolUse" | "beforeShellExecution" | "beforeMCPExecution" | "beforeReadFile") => r#"{"permission":"allow"}"#,
+        ("grok" | "cursor", "beforeSubmitPrompt") => r#"{"continue":true}"#,
+        // an unreadable payload names no event: allow whichever it was
+        ("grok" | "cursor", "") => r#"{"continue":true,"permission":"allow"}"#,
+        ("grok" | "cursor", _) => "{}",
+        _ => "",
+    }
+}

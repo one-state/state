@@ -24,6 +24,9 @@
     },
     "by": {
      "type": "string"
+    },
+    "to": {
+     "type": "string"
     }
    },
    "required": [

@@ -60,11 +60,15 @@ const SCENES = {
     const v = (await call(get, "state.snapshot", {})).version;
     for (let i = 0; i < 30; i++) await call(get, "decision.record", {agent: "human", title: `Rule ${i}`});
     for (let i = 0; i < 320; i++) await call(get, "task.create", {agent: "human", title: `Step ${i}`});
-    const d = open(get, {store: {"state:seen": JSON.stringify({v, t: Date.now() - 3600e3})}}); const banner = () => text((d.el("page").innerHTML.match(/<b>Since you last looked.*?<\/div>/) || [""])[0]);
+    const d = open(get, {store: {"state:seen": JSON.stringify({v, t: Date.now() - 3600e3})}}); const banner = () => { const t = text(d.run("S ? sinceLine() : ''")); return t.includes("Since then") ? t : ""; };
     await until(banner); const at = banner();
     // one more, and it is one more
     await call(get, "decision.record", {agent: "human", title: "Another"}); d.sources[0].onmessage(); await until(() => banner() !== at);
-    return {banner: at, then: banner()};
+    const then = banner();
+    // the server was set up again: what the browser remembers is of another log
+    const e = open(get, {store: {"state:seen": JSON.stringify({v: v + 340, t: Date.now() - 3600e3})}}), anew = () => { const t = text(e.run("S ? sinceLine() : ''")); return t.includes("Since then") ? t : ""; };
+    await until(anew);
+    return {banner: at, then, anew: anew()};
   },
   // an agent asked something and ended: the human wakes it with the answer, from the item
   async answer(get) {
@@ -74,15 +78,52 @@ const SCENES = {
     await d.run(`openInput.run("In cents")`); await d.run("load()");
     return {before, after: item() || null, toast: d.el("toast").textContent};
   },
-  // Tasks & locks: an agent's own steps, the open one first, and an empty shared list
+  // the human chooses their agent with the first question; the next one takes one click
+  async hand(get) {
+    const d = open(get); await until(() => d.run("S") && d.run("ME && ME.local"));
+    const items = () => d.run(`S.attention.filter(a => a.kind === "Message to you")`), page = () => text(d.run("home()"));
+    const [first, second] = items(), offers = d.run(`helpers(S.attention.find(a => a.id === ${JSON.stringify(first.id)})).map(a => a.id)`);
+    d.run(`handTo = ${JSON.stringify(first.id)}`); const at = page();
+    await d.run(`choose(${JSON.stringify(offers[0])}, ${JSON.stringify(first.id)})`); await d.run("load()");
+    const after = page(), then = d.run(`decides(S.attention.find(a => a.id === ${JSON.stringify(second.id)})).id`);
+    // a page opened later knows it too
+    const e = open(get); await until(() => e.run("S") && e.run("ME && ME.local"));
+    return {offers, at, after, then, handed: items().find(i => i.id === first.id).handed.to, later: e.run("myAgent().id")};
+  },
+  // an agent's own steps on the page of its work; by agent, the ones of the project shown
   async steps(get) {
     const d = open(get); await until(() => d.run("S"));
-    return {page: text(d.run("work()")), other: text(d.run(`PROJ = projects().find(p => p.startsWith("shop")); work()`))};
+    const id = d.run(`S.agents.find(a => a.kind === "claude").id`), of = p => text(d.run(`PROJ = projects().find(p => p.startsWith("${p}")); workView = "agents"; home()`));
+    const e = open(get, {hash: "#agent/" + id}); await until(() => e.run("ONE && ONE.v"));
+    return {page: text(e.run("session()")), blog: of("blog"), shop: of("shop")};
   },
   // who paused it, and commits on main that nobody pushed
   async words(get) {
     const d = open(get); await until(() => d.run("S"));
-    return {card: text(d.run(`agentCard(S.agents.find(a => a.paused))`)), people: d.run(`[{local: true, machine: null}, {name: "ada"}].map(me => { ME = me; return ["human", "human via claude · shop", "human via ada", "human via bo"].map(who); })`), remote: text(d.run(`remote({origin: "github.com/acme/shop", branch: "main", base: "origin/main", upstream: "origin/main", unpushed: 3, unpulled: 0})`))};
+    return {card: text(d.run(`workRow(pieces().working.find(p => p.a.paused), "working")`)), people: d.run(`[{local: true, machine: null}, {name: "ada"}].map(me => { ME = me; return ["human", "human via claude · shop", "human via ada", "human via bo"].map(who); })`), base: text(d.run(`landing(null, {origin: "github.com/acme/shop", branch: "main", base: "origin/main", upstream: "origin/main", unpushed: 3, unpulled: 0, dirty: [], ahead: 3})`))};
+  },
+  // every page, by its address and by the ones that were
+  async pages(get) {
+    const at = async hash => { const d = open(get, {hash}), shown = () => text(d.el("page").innerHTML); await until(() => shown() && !shown().includes("Loading…")); return {page: d.run("route.page"), arg: d.run("route.arg"), view: d.run("workView"), text: text(d.el("page").innerHTML)}; };
+    const d = open(get); let now = 0;
+    // (git is read after the step)
+    const seen = () => d.run(`S && S.worktrees.some(w => w.branch === "feed" && w.ahead && w.dirty.length)`);
+    for (; now < 100 && !seen(); now++) { await sleep(100); await d.run("load()").catch(() => {}); }
+    const tree = d.run(`S.worktrees.find(w => w.branch === "feed").path`), out = {tree};
+    for (const h of ["home", "activity", "files", "knowledge", "system", "agents", "branches", "work", "affects"]) out[h] = await at("#" + h);
+    for (const h of ["branch", "diff"]) out[h] = await at(`#${h}/${encodeURIComponent(tree)}`);
+    out.locked = await at("#files?show=locked");
+    const c = open(get, {hash: `#branch/${encodeURIComponent(tree)}?tab=changes`}); await until(() => c.run("ONE && ONE.diff"));
+    c.run(`oneFiles.add("server/feed.ts"); render()`);
+    return {...out, open: text(c.el("page").innerHTML)};
+  },
+  // ⌘K: commands before anything is typed; what is typed finds a thing and opens that thing
+  async palette(get) {
+    const d = open(get); await until(() => d.run("S"));
+    const kinds = q => d.run(`paletteItems(${JSON.stringify(q)}).map(x => x.k + ": " + x.label)`);
+    const empty = kinds(""), found = kinds("cents");
+    d.run(`paletteItems("cents").find(x => x.k === "Decisions").run()`); await sleep(150);
+    return {empty, found, open: d.run("[...knowOpen]"), id: d.run("S.decisions[0].id"), tasks: kinds("write the")};
   },
 };
 const [scene, url, key] = process.argv.slice(2);

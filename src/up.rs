@@ -161,7 +161,7 @@ pub fn up(args: &[String]) {
     say_workspaces(&after);
     say_wired(&wired, if o.dry { "would add" } else { "NOT WIRED:" });
     if let Some(url) = &cloud {
-        line("cloud MCP", &format!("{url}/mcp  for agents without a machine (token: Add machine in the dashboard)"));
+        line("cloud MCP", &format!("{url}/mcp  for agents without a machine (token: Add a machine in the dashboard)"));
     }
     if asks {
         let (mut answers, mut out) = (std::io::stdin().lock(), std::io::stdout());

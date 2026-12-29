@@ -95,7 +95,7 @@ the workspace (`--all`: every repository). `URL` defaults to `$STATE_CLOUD_URL`.
 ### `state join LINK`
 
 Connects with a workspace link of the form `https://server/w/<workspace>#token=…`, from the
-dashboard's **Add machine** or from `state cloud token`. Works on servers without Google sign-in.
+dashboard's **Add a machine** or from `state cloud token`. Works on servers without Google sign-in.
 Shares the current repository like `state login` (`--all`: every repository).
 
 ### `state logout [URL]`

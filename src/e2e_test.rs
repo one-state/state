@@ -159,6 +159,78 @@ fn dependency_then_change() {
     assert!(open.is_empty(), "{open:?}");
 }
 
+/// Two sessions change one file's API, each its own way: each change is told with who made it, and
+/// a third that only edits the file has made none.
+#[test]
+fn a_change_of_the_api_is_told_with_who_made_it() {
+    let f = fixture("authors");
+    let edit = |kind: &str, sid: &str, cwd: &str, line: &str| {
+        let p = Path::new(cwd).join("server/auth.ts");
+        let text = std::fs::read_to_string(&p).unwrap() + line;
+        std::fs::write(&p, text).unwrap();
+        hook(&f.engine, kind, sid, cwd, json!({"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_use_id": line, "tool_input": {"file_path": p}}));
+    };
+    edit("codex", "s-codex", &f.u, "// a remark\n");
+    edit("claude", "s-claude", &f.a, "export function logout(id: string): void {}\n");
+    let map = |f: &Fixture| crate::view::snapshot(&f.engine)["impact"].clone();
+    let claude = crate::sessions::agent_id("claude", "s-claude");
+    let name = crate::view::snapshot(&f.engine)["labels"][&claude].as_str().unwrap().to_string();
+    let one = map(&f);
+    let links: Vec<_> = one["links"].as_array().unwrap().iter().filter(|l| l["same"] == true && !l["change"].is_null()).collect();
+    assert!(!links.is_empty() && links.iter().all(|l| l["change"]["by"] == name.as_str()), "only claude changed the API: {one}");
+    let seen = |id: &str| crate::view::agent_view(&f.engine, id)["coupled"].as_array().unwrap().iter().map(|c| (c["direction"].clone(), c["id"].clone())).collect::<Vec<_>>();
+    assert!(seen(&claude).contains(&(json!("affects"), json!(codex_id()))), "{:?}", seen(&claude));
+    assert!(seen(&codex_id()).contains(&(json!("affected by"), json!(claude))), "{:?}", seen(&codex_id()));
+    edit("codex", "s-codex", &f.u, "export function refresh(id: string): void {}\n");
+    let both = map(&f);
+    let sheet = both["files"].as_array().unwrap().iter().find(|s| s["res"] == "server/auth.ts").unwrap();
+    let by: std::collections::BTreeSet<String> = sheet["changes"].as_array().unwrap().iter().map(|c| format!("{} {}", c["by"].as_str().unwrap(), if c["diff"].as_str().unwrap().contains("logout") { "logout" } else { "refresh" })).collect();
+    let codex = crate::view::snapshot(&f.engine)["labels"][codex_id()].as_str().unwrap().to_string();
+    assert_eq!(by, [format!("{name} logout"), format!("{codex} refresh")].into(), "{sheet}");
+}
+
+/// Everything a branch changed since it left its base: what is committed, what is not, and new files.
+#[test]
+fn a_branch_shows_all_it_changed_since_its_base() {
+    let f = fixture("since-base");
+    let a = Path::new(&f.a);
+    std::fs::write(a.join("server/login.ts"), "export const x = 1;\n").unwrap();
+    std::fs::remove_file(a.join("web/src/main.tsx")).unwrap();
+    sh(a, &["add", "-A"]);
+    sh(a, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "login"]);
+    // (what the base got meanwhile is not the branch's)
+    let main = f._tmp.join("shop");
+    std::fs::write(main.join("other.ts"), "export const o = 1;\n").unwrap();
+    sh(&main, &["add", "."]);
+    sh(&main, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "other"]);
+    change_contract(&f);
+    std::fs::write(a.join("заметка.md"), "one\ntwo\n").unwrap();
+    let mut scan = crate::scan::TestScanner::new();
+    scan.scan(&f.engine, &f.a);
+    let d = crate::rpc::call(&f.engine, "branch.diff", &json!({"worktree": f.a, "since": "base"})).unwrap();
+    let mut files: Vec<_> = d["files"].as_array().unwrap().iter().map(|x| format!("{} {} +{} -{} {}", x["path"].as_str().unwrap(), x["what"].as_str().unwrap(), x["add"], x["del"], x["committed"])).collect();
+    files.sort();
+    assert_eq!(files, ["server/auth.ts changed +1 -0 false", "server/login.ts new +1 -0 true", "web/src/main.tsx deleted +0 -1 true", "заметка.md new +2 -null false"], "{d}");
+    let patch = d["patch"].as_str().unwrap();
+    assert!(patch.contains("+  tenantId: string;") && patch.contains("diff --git a/заметка.md b/заметка.md") && patch.contains("+two") && !patch.contains("other.ts"), "{patch}");
+    assert_eq!(d["base"], "main");
+}
+
+/// Of a few kinds of events, however much else happened after them; a message names its two ends.
+#[test]
+fn events_of_a_kind_are_found_behind_all_the_others() {
+    let f = fixture("kinds");
+    crate::rpc::call(&f.engine, "note.send", &json!({"agent": codex_id(), "to": "human", "text": "Cents or dollars?"})).unwrap();
+    for i in 0..60 {
+        crate::rpc::call(&f.engine, "task.create", &json!({"agent": "human", "title": format!("Step {i}")})).unwrap();
+    }
+    let ask = |p: serde_json::Value| crate::rpc::call(&f.engine, "events", &p).unwrap().as_array().unwrap().clone();
+    assert!(ask(json!({"limit": 10})).iter().all(|e| e["kind"] != "note"));
+    let notes = ask(json!({"limit": 10, "kinds": ["note"]}));
+    assert_eq!(notes.len(), 1);
+    assert_eq!((&notes[0]["agent"], &notes[0]["to"]), (&json!(codex_id()), &json!("human")));
+}
+
 #[test]
 fn change_then_dependency() {
     let f = fixture("cd");
@@ -210,6 +282,63 @@ fn claims_are_exclusive_and_survive_restart() {
     let (state, _) = crate::store::Log::open(&dir).unwrap().recover().unwrap();
     assert_eq!(state.version, version);
     assert_eq!(state.claims.len(), 1);
+}
+
+#[test]
+fn the_human_hands_a_question_to_their_assistant() {
+    let f = fixture("hand");
+    let e = &f.engine;
+    let codex = codex_id();
+    hook(e, "claude", "s-op", &f.a, json!({"hook_event_name": "UserPromptSubmit", "prompt": "what needs me?"}));
+    hook(e, "claude", "s-op", &f.a, json!({"hook_event_name": "PostToolUse", "tool_name": "mcp__state-operator__state_attention", "tool_use_id": "o1", "tool_input": {}}));
+    let mine = crate::sessions::agent_id("claude", "s-op");
+    assert!(crate::view::snapshot(e)["assistants"].as_array().unwrap().iter().any(|a| *a == mine.as_str()));
+    crate::rpc::call(e, "note.send", &json!({"kind": "codex", "cwd": f.u, "agent": codex, "to": "human", "text": "Cents or dollars?"})).unwrap();
+    let asks = |e: &crate::engine::Engine| crate::attention::queue(e).into_iter().find(|i| i["kind"] == crate::attention::TO_YOU);
+    let id = asks(e).unwrap()["id"].as_str().unwrap().to_string();
+    // an agent hands nothing on, and nobody gets the question back that it asked
+    assert!(crate::rpc::call(e, "attention.snooze", &json!({"by": "supervisor", "id": id, "to": mine})).is_err());
+    assert!(crate::rpc::call(e, "attention.snooze", &json!({"by": "human", "id": id, "to": codex})).is_err());
+    crate::rpc::call(e, "attention.snooze", &json!({"by": "human", "id": id, "to": mine})).unwrap();
+    let item = asks(e).unwrap();
+    assert_eq!((&item["severity"], &item["handed"]["to"]), (&json!("info"), &json!(mine)));
+    // it reaches the assistant as the human's word, with the question and the calls that settle it
+    let told = hook(e, "claude", "s-op", &f.a, json!({"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_use_id": "o2", "tool_input": {"file_path": format!("{}/server/auth.ts", f.a)}}));
+    assert!(told.contains("From your human") && told.contains("Cents or dollars?") && told.contains("state_resolve q"), "{told}");
+    // its answer settles the question for everybody
+    crate::rpc::call(e, "note.send", &json!({"kind": "human", "via": "claude", "cwd": f.a, "to": codex, "text": "Cents."})).unwrap();
+    assert!(asks(e).is_none());
+}
+
+/// Which agent decides for the human is theirs to say, and stays so when State starts again.
+#[test]
+fn the_human_chooses_their_agent_once() {
+    let f = fixture("choose");
+    let e = &f.engine;
+    hook(e, "claude", "s-op", &f.a, json!({"hook_event_name": "UserPromptSubmit", "prompt": "what needs me?"}));
+    let mine = crate::sessions::agent_id("claude", "s-op");
+    let choose = |p: serde_json::Value| crate::rpc::call(e, "assistant.choose", &p);
+    let chosen = || crate::view::snapshot(e)["chosen"].clone();
+    // no agent makes itself the one, in its own name or as the supervisor; and it has to exist
+    assert!(choose(json!({"kind": "claude", "cwd": f.a, "agent": mine, "id": mine})).is_err());
+    assert!(choose(json!({"by": "supervisor", "id": mine})).is_err());
+    assert!(choose(json!({"by": "human", "id": "nobody-like-this"})).is_err());
+    assert_eq!(chosen(), json!({}));
+    choose(json!({"by": "human", "id": mine})).unwrap();
+    // (each person has their own, and saying it again writes nothing)
+    choose(json!({"by": "human via ada", "id": codex_id()})).unwrap();
+    let before = e.read(|s| s.version);
+    choose(json!({"by": "human", "id": mine})).unwrap();
+    assert_eq!(e.read(|s| s.version), before);
+    assert_eq!(chosen(), json!({"human": mine, "human via ada": codex_id()}));
+    // the state that a restart reads back has it
+    let again: crate::model::State = serde_json::from_value(e.read(|s| serde_json::to_value(s).unwrap())).unwrap();
+    assert_eq!(again.chosen["human"], mine);
+    choose(json!({"by": "human"})).unwrap();
+    assert_eq!(chosen(), json!({"human via ada": codex_id()}));
+    // one that has ended is not chosen
+    hook(e, "claude", "s-op", &f.a, json!({"hook_event_name": "SessionEnd"}));
+    assert!(choose(json!({"by": "human", "id": mine})).is_err());
 }
 
 #[test]

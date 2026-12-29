@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use Bool, false, true, ℤ, ◌<ℤ◌, ◌≡◌, ◌⊎◌
+
+-- A pass counts: where a check is known it speaks for that one, and where the branch owes a pass
+-- since `since` it came after.
+abbrev pub Counts : Bool → Bool → Bool → ℤ → ℤ → Type 0
+Counts known speaks owes since ts = ((known ≡ false) ⊎ (speaks ≡ true)) × ((owes ≡ false) ⊎ (since <ℤ ts))
+
+-- What the branch has was seen to be good enough, as far as it goes: a pass that counts speaks for
+-- its work, or no check is known and it owes none; and the commit it has in common with the target
+-- is known.
+abbrev pub Seen : Bool → Bool → Bool → Bool → Type 0
+Seen owes pass known base = ((pass ≡ true) ⊎ ((known ≡ false) × (owes ≡ false))) × (base ≡ true)

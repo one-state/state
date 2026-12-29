@@ -23,6 +23,8 @@ those are proved; the code around them is tested.
 | Wake | An agent's CLI is restarted only when you or a supervisor ask | Proved for the machine's decision and the check of who asks; that every start names you or a supervisor is held by the types |
 | Another agent's words | What one agent writes can't pass for State's word or yours when another agent is shown it | Proved for how the words are shown; that every place shows them so is tested |
 | What was changed | "Removed `login(user)`" means that the author took it out and it is not there now, whatever was tried and put back in between | Proved for the record of a change and for what an agent is told of each export; that each edit is read as it was is tested |
+| Landing | `state land` leaves out the check of the merged state only where a pass of it speaks for your branch's work as it is, and nothing landed since or what landed alters nothing the branch changed or uses; and it doesn't run the check for nothing | Proved for the decision; whether what landed concerns the branch is judged by names, and what feeds the decision is read from git and tested |
+| State down | When State is down, slow or has nothing to say, no agent is stopped: each gets no answer or the explicit allow it needs | Proved for the answer given in State's place; that every path without an answer gives it is tested |
 
 Every proved function also has no undefined behavior, never panics and always returns.
 
@@ -217,6 +219,29 @@ copy has is not kept from it.
 
 What an API's lines are is read from the code, and whose edit it was from the hooks and git; that is
 tested, not proved.
+
+## Landing
+
+`state land` brings a branch onto main and checks the merged state only when it has to, so that many
+agents don't each run the whole check again whenever main moves. Leaving out a check that was needed
+would put broken code on everybody's main. This is proved of the decision: it lands a branch without
+running the check only where a check that counts passed on the branch's work as it is now and nothing
+landed since, or where what landed was judged to alter nothing the branch changed or uses; where no
+check is known at all, only when nothing landed since the branch began. A branch whose check failed,
+or whose conflict was solved by hand, needs a pass from after that. And where the rule lets it land,
+it does not run the check for nothing.
+
+Whether what landed concerns the branch is a judgement by names, function by function, and can be
+wrong ([what it can miss](land.md#what-it-can-miss)). Whether a pass speaks for the branch's work is
+read from git, and tested.
+
+## State down
+
+State runs as a hook in every tool call of your agents. When it is down, slow or has nothing to
+say, no agent is stopped. Proved, for every agent and every hook event: the answer in State's place
+is none, `{}`, or an explicit allow or continue. The agents that read a missing answer as a refusal
+get the allow they need: Grok Build for each of its four permission events, Antigravity for its tool
+calls. That the hook prints this answer whenever State gives none is tested.
 
 ## How Rattle improves State
 
