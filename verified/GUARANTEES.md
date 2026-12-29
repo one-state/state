@@ -21,6 +21,8 @@ What proving found in State's code along the way, and how it was fixed: [`FINDIN
 | 9 | [An agent's CLI is started only on a request of the human or a supervisor](#9-wake-only-on-a-persons-request) | Proved for the edge's decision and the operator check; that a start and a request name an operator is held by the types; the local daemon's key tested |
 | 10 | [An agent's words can't pass for State's or the human's](#10-an-agents-words-cannot-pass-for-states) | Proved for the text the functions that show another's words and names give; that every place calls them is tested |
 | 11 | [What State says was changed adds up](#11-what-state-says-was-changed-adds-up) | Proved for the record of a change over any number of edits, and for what an agent is told of one export; that each edit is reported as it was, and the news around it, tested |
+| 12 | [`state land` leaves out a check only where a pass speaks for the branch](#12-state-land-leaves-out-a-check-only-where-a-pass-speaks-for-the-branch) | Proved for the decision; whether a pass speaks for the branch's work, and whether what landed concerns it, gathered with git and tested |
+| 13 | [A hook State can't answer never stops the agent](#13-a-hook-state-cant-answer-never-stops-the-agent) | Proved for the answer given in State's place; that every path without an answer gives it, tested |
 
 ## 0. Lock overlap
 
@@ -1193,6 +1195,136 @@ another branch that never had the line: State can't tell it from work taken alon
 where there was none to remove.
 And how the news is worded, and to whom it goes (guarantee 3).
 
+## 12. `state land` leaves out a check only where a pass speaks for the branch
+
+**What it means.** `state land` brings a branch onto main and runs the check of the merged state only
+when it has to: twelve agents that merged and checked by themselves ran the whole check about 155
+times for 20 landings ([`docs/land.md`](../docs/land.md)). A check left out that was
+needed puts broken code on everybody's main. So it lands a branch without running its check only
+when a check that counts passed on the branch's work as it is, and nothing landed since or what
+landed alters nothing the branch changed or uses; where no check is known at all, only when nothing
+landed since the branch began and it owes none. And where that holds, it does not run the check for
+nothing.
+
+**Where.** [`Landing::need`](../src/land.rs) gathers what is known of the branch with git: whether
+it owes a pass (its check failed there, or a conflict was solved by hand), the passes that State saw
+or ran, the commit it has in common with main. [`landing::counts`](../src/landing.rs) says whether a
+pass counts; [`landing::step`](../src/landing.rs) decides from these facts whether the check runs,
+the branch lands, or what landed has to be judged; [`landing::judged`](../src/landing.rs) decides
+after the judgement (`light/judge.rs`). `need` moves a branch only on what `step` or `judged` said.
+The proof is in [`guarantees/landing`](guarantees/landing).
+
+**The exact statement.** A pass **counts** when, if a check is known, it speaks for that check, and if
+the branch owes a pass since time `t`, it came after `t`. The branch's work was **seen** when a pass
+that counts speaks for it as it is (`pass`), or no check is known and it owes none, and the commit it
+has in common with main is known (`base`). `landed`: a commit came onto main since the pass, or since
+the branch began where there is none.
+
+- The branch lands without the check only where its work was seen and nothing landed
+  (`lands_only_what_was_seen`), or after `judged` was told that what landed is clear.
+- `step` never says "clear" itself (`clear_only_when_judged`): that comes only from `judged`, and
+  `judged` says it exactly when the judgement was clear (`clear_lands`), and otherwise that the
+  check runs (`else_checks`).
+- It judges only with a pass to hold what landed against, its judging on, a base, and something
+  landed (`judges_only_a_pass`).
+- A branch that owes a pass, with none since, is checked (`a_debt_needs_a_pass`).
+- "The check passed on the merged state" only where it ran in this call (`ran_only_when_it_ran`).
+- No check in vain: where the work was seen and nothing landed, it lands (`no_check_in_vain`); where
+  a pass, judging, a base and something landed meet, it judges (`judges_when_it_can`).
+
+**Proved** (`bazel build //landing`, exit 0, no axioms):
+
+| Statement | |
+|---|---|
+| `counts` | true exactly when the pass counts (`Counts`) |
+| `step` | `lands_only_what_was_seen`, `clear_only_when_judged`, `judges_only_a_pass`, `a_debt_needs_a_pass`, `ran_only_when_it_ran`, `no_check_in_vain`, `judges_when_it_can` |
+| `judged` | `clear_lands`, `else_checks` |
+
+Like every proved function, these have no undefined behavior, never panic and always return.
+
+Refused on purpose (11): a debt let through with no pass, a known check with no pass, no base, "it
+ran" though more landed, judging turned off taken for nothing landed, judging without a pass, landing
+instead of judging, the judgement read the other way, a pass from the moment of the debt or of
+another check counted, and a check run where nothing landed. Of 9 broken versions of the code around
+them in `need` (each fact handed to `step` wrong in turn, every verdict taken for clear, a pass from
+before the debt or of any check counted), the tests of `light` and `tests/land.rs` caught 8 on the
+first run; the ninth, a pass from before the debt, led to
+`a_pass_from_before_a_failed_landing_does_not_count`, which catches it.
+
+**Tested** (`src/landing_test.rs`, `src/light/tests.rs`):
+
+- `rattle_copy_is_verbatim_for_landing_and_the_fallback`: `counts`, `step`, `judged` and the three enums are State's, and the
+  crate has no other function.
+- `land_moves_only_where_the_proved_step_says_so`: `land.rs` moves a branch only on `Need::Nothing`,
+  makes one only in the arms of `Step::Land`, asks `judged` with the verdict, and gives `step` and
+  `counts` the facts it gathered.
+- `the_decision_is_the_one_it_replaced`: on all 256 combinations of facts, `step` and `judged` give
+  what `need` gave before.
+- The tests of `light` and `tests/land.rs`, which land real branches in real repositories: a pass
+  State saw, a check that failed since, a conflict solved by hand, judging switched off, no check
+  known, twenty branches at once; and `a_pass_from_before_a_failed_landing_does_not_count`: a pass
+  State saw, then a landing whose check failed on the same work, then a landing that must not take
+  the old pass.
+
+**What stays trusted.** The facts `need` gathers with git: whether a pass speaks for the branch's
+work as it is now, byte for byte (`Passed::holds`, from the reflog), the commit the branch began
+from, what it owes (`state-land/`), and whether one check speaks for another
+(`broken::speaks_for`, by its words). The lock that keeps two landings apart (`flock`), and that main
+moves only from where it was (`git update-ref` with the old value, or a push that the remote
+refuses when main moved).
+
+**What it doesn't cover.** Whether what landed concerns the branch: `light/judge.rs` judges by names,
+function by function, and can be wrong ([`docs/land.md`](../docs/land.md#what-it-can-miss)); the
+theorem is about what `state land` does with its answer, not about the answer. What the check itself
+tests: a project whose check misses a break lands it, checked or not.
+
+## 13. A hook State can't answer never stops the agent
+
+**What it means.** State runs as a hook in every agent's tool calls. When State is down, slow, or has
+nothing to say, the agent goes on as if State weren't there. That matters most for the agents that
+read a missing answer as a refusal: without an explicit allow, Grok Build would stop at every tool
+call while State is down.
+
+**Where.** [`fallback::answer`](../src/fallback.rs) gives the answer in State's place, from the
+agent's kind and the hook's event; `answer_to` reads the event from a payload nobody parsed. Both the
+`state-hook` binary and `state hook` print it whenever State gives no answer, or an empty one. The
+proof is in [`guarantees/fallback`](guarantees/fallback).
+
+**The exact statement.** For every kind and every event:
+
+- the answer is none, `{}`, or an explicit allow or continue, and none of these is a refusal for any
+  agent (`never_refuses`): Antigravity reads `{}` as an allow, and Grok Build gets `{}` only for an
+  event that asks for no permission;
+- Antigravity's `PreToolUse` gets `{"decision":"allow"}` (`antigravity_tools_go_on`, spec HOOK-1);
+- Grok Build (or Cursor, its former name) gets `{"permission":"allow"}` for each of the four events
+  that ask for permission (`grok_permissions_are_given`), `{"continue":true}` before a prompt
+  (`grok_prompts_go_on`), and both where the payload names no event (`an_unread_event_gets_both`);
+- every other agent gets no answer at all, which each of them reads as going on
+  (`others_need_no_answer`).
+
+**Proved** (`bazel build //fallback`, exit 0, no axioms): the six statements above, of `answer`.
+
+Refused on purpose (7): `{}` for Antigravity's tool call or for one of Grok Build's permissions,
+Cursor left out, only `continue` for an unread event, a refusal, `{}` for the others, a prompt
+stopped. `{}` given to a permission of Grok Build in `src/fallback.rs` also fails the end-to-end
+test of the hook formats.
+
+**Tested** (`src/landing_test.rs`):
+
+- `rattle_copy_is_verbatim_for_landing_and_the_fallback`: `answer` is State's, and `state-hook` answers with the same file.
+- `a_hook_state_cannot_answer_lets_the_agent_go_on`: every answer of `answer` and of `answer_to`, for
+  twelve kinds, ten events and payloads of each shape (none, not JSON), is one of the six.
+
+**What stays trusted.** That each hook client prints this answer on every path where State gave
+none: `state-hook` and `state hook` do, and then exit with status 0.
+That `answer_to` finds the event where it is: it takes the first `"hook_event_name"` in the payload
+(Antigravity: `"hookEventName"`) without parsing JSON, so a payload with that key inside a value's
+object before the real one would be read wrong; for Grok Build that would give `{}` to a permission
+event. What each agent's documentation says it does with a missing answer.
+
+**What it doesn't cover.** A refusal State gives on purpose: a lock, a freeze, a pause, the human's
+key. Those are State's answers, not its absence.
+
 ## Building the proofs
 
 You need what [`locks/README.md`](locks/README.md#reproducing-it) lists: a Rattle checkout,
@@ -1201,7 +1333,7 @@ bootstrapped. Then:
 ```sh
 cd verified/guarantees
 cp user.bazelrc.example user.bazelrc   # and point it at your rattle/rattle
-bazel build //isolation //locktable //routing //pushing //tasks //deadlocks //waking //redaction //words //changes
+bazel build //isolation //locktable //routing //families //identities //pushing //tasks //deadlocks //waking //redaction //words //changes //landing //fallback
 ```
 
 Exit status 0 means every proof checked. `bazel run //isolation:isolation.dev` (or `//locktable:locktable.dev`) rechecks only what

@@ -39,6 +39,10 @@ Landed: main is now 63335383f. The check passed on the merged state.
    you meanwhile. A pipe hides nothing: `pytest | tail -5` fails when `pytest` does. When it passes, only what landed during that check is looked at, and so on. When it fails, you see the end
    of its output and nothing is moved. Your branch has the merge then, so you can repair it there.
 
+Which of these it is, is decided by a function that is proved in Rattle on State's own code: it lands
+without the check only in the cases above, and runs no check that none of them calls for
+([guarantees](guarantees.md#landing)). Whether something concerns your branch is still judged by names.
+
 A lock keeps two landings from getting in each other's way. It is held for the merge, the look at what landed, and the
 move (about 0.3 s in a Python library with files of 5,000 lines), never while a check runs. If the process dies, the lock is free. Whoever waits for it longer than 3 s says so, and gives up
 after 10 minutes.

@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌≡◌, ◌⊎◌
+
+-- The texts the rule names, as the UTF-8 bytes that a contract sees.
+-- (no answer at all)
+abbrev pub EMPTY : List ℕ
+EMPTY = []
+-- {}
+abbrev pub NOTHING : List ℕ
+NOTHING = [ 123, 125 ]
+-- {"decision":"allow"}
+abbrev pub DECISION_ALLOW : List ℕ
+DECISION_ALLOW = [ 123, 34, 100, 101, 99, 105, 115, 105, 111, 110, 34, 58, 34, 97, 108, 108, 111, 119, 34, 125 ]
+-- {"permission":"allow"}
+abbrev pub PERMISSION_ALLOW : List ℕ
+PERMISSION_ALLOW = [ 123, 34, 112, 101, 114, 109, 105, 115, 115, 105, 111, 110, 34, 58, 34, 97, 108, 108, 111, 119, 34, 125 ]
+-- {"continue":true}
+abbrev pub CONTINUE : List ℕ
+CONTINUE = [ 123, 34, 99, 111, 110, 116, 105, 110, 117, 101, 34, 58, 116, 114, 117, 101, 125 ]
+-- {"continue":true,"permission":"allow"}
+abbrev pub BOTH : List ℕ
+BOTH = [ 123, 34, 99, 111, 110, 116, 105, 110, 117, 101, 34, 58, 116, 114, 117, 101, 44, 34, 112, 101, 114, 109, 105, 115, 115, 105, 111, 110, 34, 58, 34, 97, 108, 108, 111, 119, 34, 125 ]
+-- antigravity
+abbrev pub ANTIGRAVITY : List ℕ
+ANTIGRAVITY = [ 97, 110, 116, 105, 103, 114, 97, 118, 105, 116, 121 ]
+-- grok
+abbrev pub GROK : List ℕ
+GROK = [ 103, 114, 111, 107 ]
+-- cursor
+abbrev pub CURSOR : List ℕ
+CURSOR = [ 99, 117, 114, 115, 111, 114 ]
+-- PreToolUse
+abbrev pub PRE_TOOL_USE : List ℕ
+PRE_TOOL_USE = [ 80, 114, 101, 84, 111, 111, 108, 85, 115, 101 ]
+-- preToolUse
+abbrev pub PRE_TOOL : List ℕ
+PRE_TOOL = [ 112, 114, 101, 84, 111, 111, 108, 85, 115, 101 ]
+-- beforeShellExecution
+abbrev pub BEFORE_SHELL : List ℕ
+BEFORE_SHELL = [ 98, 101, 102, 111, 114, 101, 83, 104, 101, 108, 108, 69, 120, 101, 99, 117, 116, 105, 111, 110 ]
+-- beforeMCPExecution
+abbrev pub BEFORE_MCP : List ℕ
+BEFORE_MCP = [ 98, 101, 102, 111, 114, 101, 77, 67, 80, 69, 120, 101, 99, 117, 116, 105, 111, 110 ]
+-- beforeReadFile
+abbrev pub BEFORE_READ : List ℕ
+BEFORE_READ = [ 98, 101, 102, 111, 114, 101, 82, 101, 97, 100, 70, 105, 108, 101 ]
+-- beforeSubmitPrompt
+abbrev pub BEFORE_PROMPT : List ℕ
+BEFORE_PROMPT = [ 98, 101, 102, 111, 114, 101, 83, 117, 98, 109, 105, 116, 80, 114, 111, 109, 112, 116 ]
+
+-- The answer allows: there is none, an empty object, or an explicit allow or continue. None of them
+-- is a refusal for any agent: Antigravity reads `{}` as an allow, and Grok Build gets `{}` only
+-- for an event that asks for no permission.
+abbrev pub Allows : List ℕ → Type 0
+Allows answer = (answer ≡ EMPTY) ⊎ (answer ≡ NOTHING) ⊎ (answer ≡ DECISION_ALLOW) ⊎ (answer ≡ PERMISSION_ALLOW) ⊎ (answer ≡ CONTINUE) ⊎ (answer ≡ BOTH)
+
+-- Grok Build, which State also knows by its former name, Cursor.
+abbrev pub Grok : List ℕ → Type 0
+Grok kind = (kind ≡ GROK) ⊎ (kind ≡ CURSOR)
+
+-- The events of Grok Build that ask for permission: without an explicit allow, a refusal.
+abbrev pub Permission : List ℕ → Type 0
+Permission event = (event ≡ PRE_TOOL) ⊎ (event ≡ BEFORE_SHELL) ⊎ (event ≡ BEFORE_MCP) ⊎ (event ≡ BEFORE_READ)

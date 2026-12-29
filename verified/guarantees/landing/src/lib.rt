@@ -1,0 +1,105 @@
+//! Guarantee 12: when `state land` moves a branch without running its check. The decision inside
+//! State's `Landing::need`, from `src/landing.rs`, with its theorems as contracts. The bodies are
+//! State's, character for character (`src/landing_test.rs` in State checks this).
+
+#![targets("x86_64-linux")]
+
+/// Why the check has to run before the branch lands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    /// the branch owes a pass (its check failed here, or a conflict was solved by hand), and no pass
+    /// since speaks for its work
+    Owed,
+    /// a check is known, and no pass of it speaks for the branch's work
+    Unseen,
+    /// what the target and the branch have in common cannot be told
+    NoBase,
+    /// something landed, and there is no pass to hold it against, or that is turned off
+    Landed,
+    /// what landed meets what the branch changed or uses, or State cannot tell
+    Meets,
+}
+
+/// Why the branch lands without the check running (again).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Because {
+    /// the check passed on the merged state, in this call
+    Ran,
+    /// nothing landed since the pass, or since the branch began where no check is known
+    Quiet,
+    /// what landed since the pass alters nothing the branch changed or uses
+    Clear,
+}
+
+/// What comes next for a branch on its way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Check(Why),
+    Land(Because),
+    /// hold what landed against what the branch has (`light/judge.rs`), and ask `judged`
+    Judge,
+}
+
+/// Whether a pass of a check counts for the branch: where a check is known, it speaks for that one
+/// (`speaks`), and where the branch owes a pass since `since`, it came after.
+#[total]
+pub fn counts(known: bool, speaks: bool, owes: bool, since: i64, ts: i64) -> bool
+    ensures { (result ≡ true) ↔ specs.Counts known speaks owes since ts }
+{
+    (!known || speaks) && (!owes || ts > since)
+}
+
+/// The next step, from what is known of the branch: whether it owes a pass, whether a pass that
+/// counts speaks for its work (`pass`), whether a check is known, whether the commit it has in
+/// common with the target is known (`base`) and, if so, whether anything landed since the pass or
+/// the branch's beginning, whether the check ran in this call, and whether judging by names is on.
+#[total]
+pub fn step(owes: bool, pass: bool, known: bool, base: bool, landed: bool, ran: bool, light: bool) -> Step
+    ensures lands_only_what_was_seen {
+        (b : _) → result ≡ types.Land b → specs.Seen owes pass known base × (landed ≡ false)
+    }
+    ensures ran_only_when_it_ran { result ≡ types.Land types.Ran → ran ≡ true }
+    ensures clear_only_when_judged { result ≢ types.Land types.Clear }
+    ensures judges_only_a_pass {
+        result ≡ types.Judge → (pass ≡ true) × (light ≡ true) × (base ≡ true) × (landed ≡ true)
+    }
+    ensures no_check_in_vain {
+        specs.Seen owes pass known base → landed ≡ false → (b : _) × (result ≡ types.Land b)
+    }
+    ensures judges_when_it_can {
+        pass ≡ true → light ≡ true → base ≡ true → landed ≡ true → result ≡ types.Judge
+    }
+    ensures a_debt_needs_a_pass { owes ≡ true → pass ≡ false → result ≡ types.Check types.Owed }
+{
+    if owes && !pass {
+        return Step::Check(Why::Owed);
+    }
+    if !pass && known {
+        return Step::Check(Why::Unseen);
+    }
+    if !base {
+        return Step::Check(Why::NoBase);
+    }
+    if !landed && ran {
+        return Step::Land(Because::Ran);
+    }
+    if !landed {
+        return Step::Land(Because::Quiet);
+    }
+    if !light || !pass {
+        return Step::Check(Why::Landed);
+    }
+    Step::Judge
+}
+
+/// The step after judging: `clear` when what landed alters nothing the branch changed or uses.
+#[total]
+pub fn judged(clear: bool) -> Step
+    ensures clear_lands { (result ≡ types.Land types.Clear) ↔ (clear ≡ true) }
+    ensures else_checks { clear ≡ false → result ≡ types.Check types.Meets }
+{
+    if clear {
+        return Step::Land(Because::Clear);
+    }
+    Step::Check(Why::Meets)
+}

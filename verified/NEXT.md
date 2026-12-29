@@ -1,15 +1,16 @@
 # Rattle: next steps
 
-Where things stand on 2026-12-22: guarantees 0 to 3 and 5 to 11 are proved in Rattle on the
+Where things stand on 2026-12-29: guarantees 0 to 3 and 5 to 13 are proved in Rattle on the
 functions State runs (1 with who is reserved and which machine an agent is on; 2 for every step State takes on its lock table, a table read from a snapshot
 included; 3 from how a session's work and claims link it to a file to who is told, and which
 sessions are one family; 6 for every secret of the formats State knows, from the text's characters
 to the bytes hidden; 10 for all of `words.rs`; 11 for the record
-of a change and what an agent is told of one export); 4 (replay) is tested on a recorded log of each vintage. Every release reruns
+of a change and what an agent is told of one export; 12 for when `state land` leaves out a check; 13
+for a hook's answer when State can't give one); 4 (replay) is tested on a recorded log of each vintage. Every release reruns
 the proofs (`tools/prove.sh`, `verified/PROVED`, the release workflow), and State's protocol is
 written down in `spec/` with a conformance suite in `conformance/` that CI runs on both profiles.
-The sixth round was released in v0.2.0; the seventh to tenth rounds (`REPORT.md`) go into `dev`
-and out with the next release after v0.2.0. The steps below are in the order to take
+The sixth round was released in v0.2.0, the seventh to tenth with the releases after it; the
+eleventh round (`REPORT.md`) goes into `dev` and out with the next release after v0.9.1. The steps below are in the order to take
 them; each says what done looks like.
 
 ## 1. Publish what is done
@@ -97,6 +98,25 @@ property test: Rattle has no regular expressions), tasks, deadlocks and wake. Wh
   `news` reads to tell an agent only what came after what it knows. They could be proved the same way,
   over Rattle's `BTreeMap`; worth it if a false "you were told already" turns up. That an edit is
   reported as it was depends on parsing code in many languages and on git, and stays tested.
+
+- **`state land`** (guarantee 12): done in the eleventh round for the decision (`landing::step`,
+  `judged`, `counts`). Left, and staying tested: the facts `Landing::need` gathers with git (whether a
+  pass speaks for the branch's work as it is, from the reflog; what it owes), and `broken::speaks_for`,
+  whose rule is its own definition. What landed concerns the branch is judged by names
+  (`light/judge.rs`) and has no exact statement.
+- **A hook without State's answer** (guarantee 13): done in the eleventh round for `fallback::answer`.
+  Left, and staying tested: `answer_to` reads the event without a JSON parser. A byte loop that reads
+  only the top level of the payload would close the one way to misread it (guarantee 13, what stays
+  trusted) and could be proved like `edge_of`.
+- **Looked at in the eleventh round, and not worth proving:** whether an edit is blocked
+  (`State::blocking_claim_for`) is built of proved parts (`lock_covers`, `lock_binds`, the family
+  keys) and reads State's maps, as guarantee 5's gathering does; a project that changes its id moves
+  its locks through `LockTable::acquire`, which guarantee 2's type already holds to the proved steps.
+  `state check` (`trial/breaks.rs`), `light/judge.rs`, `shell.rs`, `failed.rs`, `agree.rs`, `noted.rs`
+  and the prints of a recall judge by names and words, so there is no exact statement; news delivery
+  runs inside `Engine`'s mutex. `localauth::reaches_for_key` can't be complete: an agent's shell can
+  spell the key's path in ways no reading of a command line sees, so it slows an agent down and
+  proves nothing.
 
 ## 5. From guarantees to a standard (first version done)
 
