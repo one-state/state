@@ -9,6 +9,9 @@ use crate::replies::{by_cause, plural, rows};
 use crate::words::{name, quote_to};
 use std::cmp::Reverse;
 
+/// Of more agents than this a briefing names only those who matter to the one it is for.
+const FEW: usize = 4;
+
 /// Agents and locks that state_overview lists.
 pub const OVERVIEW_ROWS: usize = 16;
 
@@ -131,7 +134,11 @@ impl<'a> Picture<'a> {
             let place = if self.me.is_some_and(|me| me.repo.is_some()) { "in this repository" } else { "here" };
             format!("No other agent works {place} now: {}, and you will hear when that changes. For later sessions leave what the code does not show (MCP server \"state\"): a choice to follow → state_decide (one line why); a durable fact → state_remember. Lock only what other repositories use too (a database, a staging slot) → state_claim.", if self.idle { "nothing to sync or announce" } else { "nobody to announce to" })
         } else {
-            "Other agents work in parallel; coordinate through the state_* tools (MCP server \"state\"). Leave what others need: a choice others should follow → state_decide (one line why); a durable fact about the code → state_remember; what you are about to change → state_intend; something git cannot merge (a migration number, a lockfile, a generated file, a shared database) → state_claim first. Code files need no lock: pull before you push. To wait for another's answer or push → state_sync with wait_s, not a sleep.".into()
+            {
+            // (an overview is asked for, also by agents whose steps bring them nothing)
+            let news = if self.rows < OVERVIEW_ROWS { "their news comes by itself with your steps, so do not ask for it. Call state_* tools (MCP server \"state\") in one step with your other tools" } else { "coordinate through the state_* tools (MCP server \"state\")" };
+            format!("Other agents work in parallel; {news}. What you are about to change → state_intend; a choice others must follow (not what you finished) → state_decide, one line why; a durable fact about the code → state_remember; something git cannot merge (a migration number, a lockfile, a generated file, a shared database) → state_claim first. Code files need no lock: pull before you push. To wait for another's answer or push → state_sync with wait_s, not a sleep.")
+        }
         };
         self.parts.push(format!("[state] Shared workspace v{} — you are {name} ({}). {how}", self.s.version, self.agent));
     }
@@ -182,7 +189,7 @@ impl<'a> Picture<'a> {
         // (of more than fit, those who share nothing with it only show what is going on)
         let n = others.len();
         let near = others.iter().filter(|a| distance(a) < 3).count();
-        let shown = if n > self.rows && self.rows < OVERVIEW_ROWS { near.clamp(3, self.rows) } else { self.rows };
+        let shown = if n > FEW && self.rows < OVERVIEW_ROWS { near.clamp(3, self.rows) } else { self.rows };
         let line = |a: &Agent| {
             let quiet = if a.last_seen < now - 5 * 60_000 { format!(", last step {}", crate::handover::ago(now - a.last_seen)) } else { String::new() };
             let on = a.branch.as_ref().map(|b| format!(" on {}", name(b, 100))).unwrap_or_default();
@@ -223,13 +230,14 @@ impl<'a> Picture<'a> {
         let folder = self.me.and_then(|a| a.worktree.as_ref());
         let mine = |c: &Conflict| c.agents.iter().any(|a| !self.is_other(a) || folder.is_some() && self.s.agents.get(a).is_some_and(|a| a.worktree.as_ref() == folder));
         let all = open.len();
-        if self.alone && self.rows < OVERVIEW_ROWS {
+        // (while others work here, who changes a file it touches is told with that step)
+        if self.rows < OVERVIEW_ROWS {
             open.retain(|c| c.kind != "overlap" || mine(c));
         }
         let titles: Vec<&str> = open.iter().map(|c| c.title.as_str()).collect();
         let mut causes = rows(by_cause(&titles).into_iter().map(|(at, text)| format!("- {} {text}", open[at[0]].id)).collect(), 5);
         if all > open.len() {
-            causes.push(format!("- {} changed on several branches by sessions that are over (state_overview lists them)", plural(all - open.len(), "file")));
+            causes.push(format!("- {} changed on several branches{} (state_overview lists them)", plural(all - open.len(), "file"), if self.alone { " by sessions that are over" } else { "" }));
         }
         self.section("Open conflicts", causes);
     }
