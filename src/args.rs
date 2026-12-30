@@ -25,7 +25,7 @@ const GUESSES: &[(&str, &str, &[&str])] = &[
     ("state_digest", "period", &["since", "when", "range"]),
     ("state_tell", "text", &["message", "msg", "body", "content", "question", "note"]),
     ("state_tell", "to", &["recipient", "recipients", "receiver", "target", "agent", "agents", "agent_id", "id", "name"]),
-    ("state_intend", "text", &["intent", "task", "goal", "intention", "message", "description", "summary", "detail", "what", "plan", "title", "note"]),
+    ("state_intend", "text", &["intent", "task", "goal", "intention", "message", "description", "summary", "detail", "what", "plan", "title", "note", "reason", "why", "body"]),
     ("state_intend", "resources", FILES),
     ("state_claim", "resources", FILES),
     ("state_claim", "reason", &["why", "detail", "description", "note", "message", "text", "intent", "purpose"]),
@@ -39,10 +39,10 @@ const GUESSES: &[(&str, &str, &[&str])] = &[
     ("state_task", "resources", FILES),
     ("state_task", "assignee", &["assign_to", "assigned_to", "owner", "agent", "to"]),
     ("state_task", "note", &["notes", "reason", "message", "summary", "comment", "result", "why", "text", "description", "body", "details"]),
-    ("state_decide", "title", &["decision", "summary", "name"]),
+    ("state_decide", "title", &["decision", "summary", "name", "intent", "what"]),
     ("state_decide", "rationale", &["reason", "why", "because", "detail", "details", "text", "description", "body", "context", "decision", "summary"]),
     ("state_decide", "scope", FILES),
-    ("state_remember", "body", &["text", "content", "note", "fact", "detail", "details", "description"]),
+    ("state_remember", "body", &["text", "content", "note", "fact", "detail", "details", "description", "what", "intent", "message", "reason"]),
     ("state_remember", "title", &["summary", "name"]),
     ("state_remember", "anchors", FILES),
     ("state_remember", "keywords", &["tags"]),
@@ -113,7 +113,9 @@ pub fn read(offered: &Value, all: &Value, name: &str, args: &Value) -> Result<Ca
     let json = o.get("format").and_then(|f| f.as_str()) == Some("json");
     o.remove("format");
     let tool = redirect(name, &mut o);
+    about(&tool, &mut o);
     guess(&tool, &mut o);
+    complete(&tool, &mut o);
     if tool == "state_task" {
         task(&mut o)?;
     }
@@ -175,6 +177,47 @@ fn first_sentence(tool: &str, o: &Map<String, Value>) -> Option<String> {
 
 fn example(tool: &str) -> String {
     EXAMPLES.iter().find(|(t, _)| *t == tool).map(|(_, e)| format!("For example: {tool} {e}")).unwrap_or_default()
+}
+
+/// `about` names files, says what it is about, or both ("src/pay.ts refund(), docs/pay.md"): the files in it
+/// are the call's, and its words are the text of a plan that has no other.
+fn about(tool: &str, o: &mut Map<String, Value>) {
+    let to = match tool {
+        "state_intend" => "resources",
+        "state_decide" => "scope",
+        "state_remember" => "anchors",
+        _ => return,
+    };
+    let Some(v) = o.remove("about") else { return };
+    let words = v.as_str().map(str::to_string).unwrap_or_else(|| v.as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "));
+    let is_file = |w: &&str| !w.contains("://") && !w.contains('(') && (w.contains('/') || w.rsplit_once('.').is_some_and(|(name, ext)| !name.is_empty() && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && ext.bytes().any(|b| b.is_ascii_lowercase())));
+    let files: Vec<&str> = words.split(|c: char| c.is_whitespace() || ",;`\"'".contains(c)).map(|w| w.trim_end_matches(['.', ':'])).filter(is_file).collect();
+    if !files.is_empty() && !o.contains_key(to) && !FILES.iter().any(|k| o.contains_key(*k)) {
+        o.insert(to.into(), json!(files));
+    }
+    match tool {
+        "state_intend" => drop(o.insert("about".into(), json!(words))),
+        // (all it was given)
+        "state_decide" | "state_remember" if !o.keys().any(|k| GUESSES.iter().any(|(t, to, from)| *t == tool && ["title", "rationale", "body"].contains(to) && (k == to || from.contains(&k.as_str())))) => drop(o.insert(if tool == "state_decide" { "decision" } else { "fact" }.into(), json!(words))),
+        _ => {}
+    }
+}
+
+/// What a call can do without: a plan that only names its files is to work on them, and a decision that came
+/// as one whole sentence says enough (a word or two do not). (A second call to say the same costs the agent a step.)
+fn complete(tool: &str, o: &mut Map<String, Value>) {
+    let about = if tool == "state_intend" { o.remove("about") } else { None };
+    if tool == "state_intend" && !o.contains_key("text") {
+        let files = o.get("resources").map(|r| r.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_else(|| r.as_str().unwrap_or("").to_string())).filter(|f| !f.trim().is_empty());
+        if let Some(text) = about.or(files.map(|f| json!(f))).and_then(|v| v.as_str().map(|t| format!("Work on {t}"))) {
+            o.insert("text".into(), json!(text));
+        }
+    }
+    if tool == "state_decide" && !o.contains_key("rationale") {
+        if let Some(title) = o.get("title").filter(|t| t.as_str().is_some_and(|t| t.split_whitespace().count() >= 5)).cloned() {
+            o.insert("rationale".into(), title);
+        }
+    }
 }
 
 fn guess(tool: &str, o: &mut Map<String, Value>) {
@@ -359,6 +402,25 @@ mod tests {
         assert_eq!(ok("state_decide", json!({"text": "Errors are problem+json. Clients parse one shape."})).1["title"], "Errors are problem+json");
         let e = err("state_decide", json!({"title": "Timestamps"}));
         assert!(e.contains("needs rationale") && e.contains("For example: state_decide {"), "{e}");
+    }
+
+    /// The words of Claude Haiku 5.5, whose first call comes before it has seen the schema.
+    #[test]
+    fn a_first_call_in_the_words_of_haiku_gets_through() {
+        assert_eq!(ok("state_intend", json!({"about": "lib/recipes.py, recipes.pyi, tests/test_more.py", "reason": "renaming Stats fields"})).1, json!({"text": "renaming Stats fields", "resources": ["lib/recipes.py", "recipes.pyi", "tests/test_more.py"]}));
+        assert_eq!(ok("state_intend", json!({"about": "lib/more.py substrings(); more.pyi stub"})).1, json!({"text": "Work on lib/more.py substrings(); more.pyi stub", "resources": ["lib/more.py", "more.pyi"]}));
+        assert_eq!(ok("state_intend", json!({"file": "lib/more.py", "about": "sized_iterator.__len__ returns the rest"})).1, json!({"text": "Work on sized_iterator.__len__ returns the rest", "resources": ["lib/more.py"]}));
+        assert_eq!(ok("state_intend", json!({"file": "lib/more.py"})).1, json!({"text": "Work on lib/more.py", "resources": ["lib/more.py"]}));
+        assert_eq!(ok("state_remember", json!({"about": "lib/more.py run_length", "what": "encode(key=None) is on main: a run is told by its first item"})).1["anchors"], json!(["lib/more.py"]));
+        let d = ok("state_decide", json!({"about": "grouper", "decision": "grouper() now defaults to incomplete='strict'"})).1;
+        assert_eq!((&d["title"], &d["scope"]), (&json!("grouper() now defaults to incomplete='strict'"), &Value::Null));
+        let d = ok("state_decide", json!({"about": "partition() now returns (true items, false items). Landed on main as f5cace8."})).1;
+        assert!(d["title"].as_str().unwrap().starts_with("partition() now returns") && d["scope"].is_null(), "{d}");
+        assert!(ok("state_remember", json!({"about": "lib/recipes.py grouper(): with factory, results are map(factory, groups)."})).1["body"].as_str().unwrap().contains("with factory"));
+        assert!(err("state_decide", json!({"about": "grouper"})).contains("needs rationale"));
+        // what says nothing still needs its words
+        assert!(err("state_intend", json!({})).contains("needs text"));
+        assert!(err("state_intend", json!({"resources": []})).contains("needs text"));
     }
 
     #[test]

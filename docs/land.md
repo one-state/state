@@ -12,15 +12,15 @@ This is new (December 2026). Whether something concerns the branch is judged by 
 
 ```console
 $ state land
-Landed: main is now 4443f4a7b. 1 commit landed on main since your check. None of it alters what your branch
-changed or uses, so it was not checked again.
+Landed: main is now 4443f4a7b. It has your work. 1 commit landed on main since your check. None of it alters
+what your branch changed or uses, so it was not checked again.
 ```
 
 ```console
 $ state land
 2 commits landed on main since your check. 8beb6fef9 ("Make grouper() strict") changed grouper(); your columns() uses it.
 Checking your branch merged with main: python -m pytest -q tests (the one State saw pass here)
-Landed: main is now 63335383f. The check passed on the merged state.
+Landed: main is now 63335383f. It has your work. The check passed on the merged state.
 ```
 
 ## What it does
@@ -74,16 +74,24 @@ once more than it had to.
 
 ## How agents learn of it
 
-`state land` is for projects where agents bring work onto the main branch themselves. So State names it only to an agent whose own
-push to that branch was just refused because it had moved, and never again where a server has refused a push to it by a rule (a
-protected branch, changes by pull request only):
+`state land` is for projects where agents bring work onto the main branch themselves. So State names it to an agent whose prompt
+asks for that ("commit it and push it to main") while others work in the repository, once, with that prompt:
+
+> [act] Others land on main too. So commit, check your branch once, and run `state land`: it merges main, checks again
+> only if what landed concerns your branch, and moves main, in one step. Do not merge, check again and push yourself before
+> it: that races with theirs.
+
+An agent that starts alone hears it when somebody else begins to work there. Nothing is said if a sentence of the prompt
+speaks against it ("do not push to main", "open a pull request to main"). An agent that was not told so hears of it when its
+own push to that branch was refused because it had moved:
 
 > [act] main moved by 2 commits (cart, pay) meanwhile, so your push was refused. `state land` does it in one step: it
 > merges, checks again (`python -m pytest -q tests`) only if what landed concerns your branch, and moves main at once.
 
-By then it has merged and checked once for nothing. If agents are to land this way from the start, say so in `CLAUDE.md` or
+By then it has merged and checked once for nothing. Neither is said where a server has refused a push to that branch by a rule (a
+protected branch, changes by pull request only). If agents are to land this way in every task, say so in `CLAUDE.md` or
 `AGENTS.md`: "When your work is committed and checked, run `state land`; do not push to main in another way." In trial runs that
-halved the time until the last of twenty branches had landed. A line from State before the first push, which we tried, did not.
+halved the time until the last of twenty branches had landed. A line from State at the first commit, which we tried, did not.
 
 An agent that merges by itself hears only of what concerns its branch:
 

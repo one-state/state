@@ -124,6 +124,12 @@ fn a_decision_reaches_those_who_work_together() {
     let d = t.call(&papers, "decision.record", json!({"title": "All chapters are in the past tense", "rationale": "house style: dialogue is exempt"}))["id"].as_str().unwrap().to_string();
     assert!(t.news(&notes).contains(&format!("past tense\" ({d}) (why: \"house style: dialogue is exempt\")")));
     assert!(!t.news(&shop).contains("past tense") && !t.news(&elsewhere).contains("past tense"));
+    // a reason that only says the title again is no news, and what it adds is
+    for (title, why, told) in [("Verses keep their old numbers", "Verses keep their old numbers.", ")"), ("Maps go last", "Maps go last: the printer binds them apart", ") (why: \"the printer binds them apart\")")] {
+        t.call(&papers, "decision.record", json!({"title": title, "rationale": why}));
+        let news = t.news(&notes);
+        assert!(news.lines().any(|l| l.contains(title) && l.ends_with(told) && l.matches(title).count() == 1), "{news}");
+    }
     // a human's reaches everyone, and so does its end
     let h = t.call("human", "decision.record", json!({"title": "Stop at six"}))["id"].as_str().unwrap().to_string();
     for a in [&shop, &papers, &elsewhere] {

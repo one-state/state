@@ -20,6 +20,11 @@ pub fn quiet_ms() -> Ms {
 /// How long what an agent tells everyone waits at most, so that several such messages come together.
 const FOR_EVERYONE: Ms = 2 * 60_000;
 
+/// How the reactor tells whose plans meet on a file.
+pub const OTHERS_ON: &str = "Others on ";
+pub const ABOUT_TO: &str = " is about to work on ";
+pub const PULL: &str = "Pull before you push.";
+
 /// How long an agent that heard of a change is left to adapt its file to it.
 const TO_ADAPT: Ms = 2 * 60_000;
 
@@ -61,11 +66,16 @@ pub fn deliver_within(engine: &Engine, agent: &str, max: usize, room: usize, foc
 fn tell(engine: &Engine, to: Listener, max: usize, room: usize) -> String {
     let (agent, focus) = (to.agent, to.focus);
     let mut news = take(engine, &to, max, room);
-    news.lines.extend(crate::company::arrived(engine, agent).map(|text| (false, format!("[fyi] {text}"))));
+    let company = crate::company::arrived(engine, agent);
+    let came = company.is_some();
+    news.lines.extend(company.map(|text| (false, format!("[fyi] {text}"))));
     // what the marks mean is said with the first news, and once per quiet period after that
     let legend = !to.heard.contains(&Told::Marks);
     {
         let mut live = engine.live.lock().unwrap();
+        if came {
+            news.lines.extend(live.landing.remove(agent).iter().map(|n| (false, marked(n))));
+        }
         news.lines.extend(live.aside.remove(agent).unwrap_or_default().iter().map(|n| (false, marked(n))));
         if news.digest || focus.is_none() {
             live.digest.insert(agent.to_string(), to.now);
@@ -282,7 +292,13 @@ impl<'a> Listener<'a> {
                 told.extend(n.refs.iter().filter(|r| self.works_on(r) || self.tries(r)).map(|r| Told::File { resource: r.clone(), asks: asks(n) && self.works_on(r) }));
             }
         }
+        // (that a file is busy is said once: here, or by the line on its copies)
+        let busy: HashSet<&String> = merges.iter().chain(&pulls).filter_map(|n| n.refs.first()).collect();
+        let (mut plans, single): (Vec<&Notification>, Vec<&Notification>) = single.iter().partition(|n| n.kind == "intention" && !asks(n) && n.from.is_none());
+        // (whoever is on it in this agent's own folder is more than that)
+        plans.retain(|n| !n.refs.first().is_some_and(|file| busy.contains(file) && !self.shares_a_folder(s, n, file)));
         let mut lines: Vec<(bool, String)> = single.iter().map(|n| (n.from.is_some(), marked(n))).collect();
+        lines.extend(who_plans(&plans).into_iter().map(|l| (false, l)));
         lines.extend(self.copies(s, false, &merges).into_iter().chain(self.copies(s, true, &pulls)).map(|l| (false, l)));
         if !rest.is_empty() {
             // (how many of each kind says whether they are worth the call)
@@ -293,6 +309,13 @@ impl<'a> Listener<'a> {
         }
         let digest = self.due && shown.iter().chain(&rest).any(|n| n.severity != "high");
         News { lines, ids: shown.iter().map(|n| n.id.clone()).collect(), digest, told }
+    }
+
+    /// Whether a plan is that of somebody in the folder where this agent works.
+    fn shares_a_folder(&self, s: &State, plan: &Notification, file: &str) -> bool {
+        // (`intent:WHO:TO WHOM`; "Others on" says itself what the folder asks for)
+        let who = plan.key.strip_prefix("intent:").and_then(|k| k.strip_suffix(self.agent)).map(|k| k.trim_end_matches(':'));
+        who.map_or(!plan.text.ends_with(PULL), |who| crate::overlap::one_folder(s, who, self.agent, file))
     }
 
     /// The line for files that others also change in copies of their own.
@@ -307,6 +330,42 @@ impl<'a> Listener<'a> {
             _ => format!("{} {}", mark(first), copies_line(s, self.agent, pull, news)),
         })
     }
+}
+
+/// Who else is on files, or is about to be, in as few lines as it takes: one plan is told as it is, of several
+/// for one file only whose they are.
+fn who_plans(plans: &[&Notification]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut coming: Vec<(&String, Vec<&Notification>)> = Vec::new();
+    let mut others: Vec<(&str, Vec<&str>)> = Vec::new();
+    for n in plans {
+        let Some(file) = n.refs.first() else {
+            lines.push(marked(n));
+            continue;
+        };
+        // "Others on FILE: WHO. WHAT TO DO", by what to do
+        if let Some((who, then)) = n.text.strip_prefix(OTHERS_ON).and_then(|t| t.rsplit_once(". ").filter(|_| n.key.starts_with("intent-on:"))) {
+            match others.iter_mut().find(|(t, _)| *t == then) {
+                Some((_, all)) => all.push(who),
+                None => others.push((then, vec![who])),
+            }
+            continue;
+        }
+        match coming.iter_mut().find(|(f, _)| *f == file) {
+            Some((_, all)) => all.push(n),
+            None => coming.push((file, vec![n])),
+        }
+    }
+    lines.extend(others.into_iter().map(|(then, who)| format!("[fyi] {OTHERS_ON}{}. {then}", line(&who.join("; on "), crate::words::MESSAGE))));
+    for (file, all) in coming {
+        let who: Vec<String> = all.iter().filter_map(|n| n.text.split_once(ABOUT_TO)).map(|(who, _)| line(who, 100)).collect();
+        if all.len() == 1 || who.len() < all.len() {
+            lines.extend(all.into_iter().map(marked));
+        } else {
+            lines.push(format!("[fyi] About to work on {} too: {}.", crate::engine::short(file), crate::reactor::few(&who)));
+        }
+    }
+    lines
 }
 
 /// Choose the news and mark it delivered in one go: an agent may run several tools at once, and what
@@ -377,4 +436,28 @@ fn mark(n: &Notification) -> &'static str {
 fn marked(n: &Notification) -> String {
     // (an older State may have stored text that breaks its line)
     format!("{} {}", mark(n), line(&n.text, 2 * crate::words::MESSAGE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(key: &str, file: &str, text: &str) -> Notification {
+        Notification { kind: "intention".into(), severity: "info".into(), key: key.into(), refs: vec![format!("file:shop/{file}")], text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn who_else_is_on_a_file_takes_one_line() {
+        let [ana, ben, cleo] = ["ana", "ben", "cleo"].map(|w| plan(&format!("intent:{w}:me"), "a.py", &format!("claude · {w}{ABOUT_TO}a.py (you are editing it): \"{w}'s plan\"")));
+        let dan = plan("intent:dan:me", "b.py", &format!("claude · dan{ABOUT_TO}b.py (you plan to change it): \"sort it\""));
+        // one plan is told as it is
+        assert_eq!(who_plans(&[&dan]), [marked(&dan)]);
+        assert_eq!(who_plans(&[&ana, &dan, &ben, &cleo]), ["[fyi] About to work on a.py too: claude · ana, claude · ben, claude · cleo.".to_string(), marked(&dan)]);
+        let on = |file: &str, who: &str, then: &str| plan(&format!("intent-on:me:{file}"), file, &format!("{OTHERS_ON}{file}: {who}. {then}"));
+        let (a, b, c) = (on("a.py", "ana, ben editing it; cleo plan to change it", PULL), on("b.py", "dan editing it", PULL), on("c.py", "eve editing it", "They work in this same folder: tell them (state_tell) if you change something they rely on."));
+        assert_eq!(who_plans(&[&a, &b, &c]), ["[fyi] Others on a.py: ana, ben editing it; cleo plan to change it; on b.py: dan editing it. Pull before you push.".to_string(), marked(&c)]);
+        // (what an older State wrote differently is told as it is)
+        let old = plan("intent-on:me:a.py", "a.py", "Someone is on a.py");
+        assert_eq!(who_plans(&[&old, &ana]), [marked(&old), marked(&ana)]);
+    }
 }
