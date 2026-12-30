@@ -165,11 +165,52 @@ fn a_refused_push_is_told_of_the_way_in_one_step() {
     // a loop is one step, and what git printed need not be there
     let moves = "(cd ../ana && git commit -q --allow-empty -m again && git push -q . HEAD:main)";
     let said = t.run("ben", &format!("for i in 1 2; do\n  git merge --no-edit main >/dev/null 2>&1 || break\n  pytest -q || break\n  {moves}\n  if git push . HEAD:main 2>/dev/null; then echo pushed; break; fi\ndone"));
-    assert!(said.starts_with("[act] main moved by 1 commit meanwhile") && said.contains("checks again (`pytest -q`) only if"), "{said}");
+    assert!(said.starts_with("[act] main moved by 1 commit meanwhile, so your push was refused. Run `") && said.ends_with(" land`."), "what it does was said: {said}");
     // a branch of its own that others push to is no matter of landing
     t.run("ana", "git branch -f ben2 HEAD && git commit -q --allow-empty -m x && git push -q . HEAD:ben2");
     assert_eq!(t.run("ben", "git push . HEAD:ben2 2>&1 || true"), "");
     assert_eq!(t.run("ben", "git merge -q --no-edit main; git push . HEAD:main"), "");
+}
+
+/// Whose prompt asks for the work on main hears of the way there before it has merged and checked for nothing: once,
+/// and only while others work there and nothing says that it goes another way.
+#[test]
+fn a_prompt_that_asks_for_main_is_told_of_the_way() {
+    let asks = "Add report(). When it is done, commit it and bring it onto `main` (`git push . HEAD:main` moves it). The check must pass on main.";
+    let t = Team::new("asked", &["ana", "ben", "cleo", "dan"]);
+    let ask = |w: &str, prompt: &str| t.hook(w, "UserPromptSubmit", json!({"prompt": prompt}));
+    let said = ask("ben", asks);
+    assert!(said.contains("[act] Others land on main too. So commit, check your branch once, and run `") && said.contains(" land`: it merges main"), "{said}");
+    assert!(!ask("ben", asks).contains(" land`"), "said once");
+    t.put("ben", "report.py", "def report(orders):\n    return len(orders)\n");
+    t.run("ben", "git add -A && git commit -qm report");
+    t.lands("ana", "more.py", "import os\n\n\ndef other():\n    return 2\n");
+    let said = t.run("ben", "git push . HEAD:main 2>/dev/null || true");
+    assert!(said.contains("your push was refused. Run `"), "it knows what it does: {said}");
+    for other in ["Add report() and commit it.", "Add report(). Do not push to main.", "Push your branch and open a pull request to main.", "Merge main into your branch first.", "The check must pass on main at all times."] {
+        assert!(!ask("cleo", other).contains(" land`"), "{other}");
+    }
+    assert!(ask("cleo", "fix it, then git push origin main").contains(" land`"));
+    // another session in the same folder has not heard it yet; one that works on main has nothing to land
+    let at = |sid: &str, w: &str| {
+        let body = json!({"hook_event_name": "UserPromptSubmit", "session_id": sid, "cwd": t.tmp.join(w), "prompt": asks});
+        crate::hooks::handle(&t.engine, "claude", body.to_string().as_bytes())
+    };
+    assert!(at("ben-2", "ben").contains(" land`") && !at("ben-2", "ben").contains(" land`"));
+    t.sh("main", "git checkout -q main");
+    assert!(!at("eve", "main").contains(" land`"));
+    t.sh("main", "git config state.light off");
+    assert!(!ask("dan", asks).contains(" land`"), "off for the project");
+    let alone = Team::new("asked-alone", &["ana"]);
+    assert!(!alone.hook("ana", "UserPromptSubmit", json!({"prompt": asks})).contains(" land`"));
+    // it hears so when somebody comes
+    assert!(!alone.both("ana", "git status").contains(" land`"));
+    alone.sh("main", "git worktree add -q ../ben -b ben main");
+    alone.hook("ben", "SessionStart", json!({}));
+    alone.hook("ben", "UserPromptSubmit", json!({"prompt": "Add total()."}));
+    let said = alone.both("ana", "git status");
+    assert!(said.contains("here too now") && said.contains(" land`: it merges main"), "{said}");
+    assert!(!alone.both("ana", "git status").contains(" land`"));
 }
 
 /// A remote that moved since the last fetch: only git knows, and says so.

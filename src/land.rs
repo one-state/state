@@ -168,7 +168,7 @@ impl Landing {
             }
             match self.need(&head, &tip) {
                 Need::Nothing(why) => match self.moves(&head, &tip)? {
-                    None => return Ok(format!("Landed: {} is now {}{}. {why}", self.target, short_sha(&head), self.remote.as_ref().map(|r| format!(", also at {r}")).unwrap_or_default())),
+                    None => return Ok(format!("Landed: {} is now {}{}. It has your work. {why}", self.target, short_sha(&head), self.remote.as_ref().map(|r| format!(", also at {r}")).unwrap_or_default())),
                     Some(said) => {
                         drop(lock);
                         in_vain = if was == tip { in_vain + 1 } else { 0 };

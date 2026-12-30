@@ -66,11 +66,16 @@ pub fn deliver_within(engine: &Engine, agent: &str, max: usize, room: usize, foc
 fn tell(engine: &Engine, to: Listener, max: usize, room: usize) -> String {
     let (agent, focus) = (to.agent, to.focus);
     let mut news = take(engine, &to, max, room);
-    news.lines.extend(crate::company::arrived(engine, agent).map(|text| (false, format!("[fyi] {text}"))));
+    let company = crate::company::arrived(engine, agent);
+    let came = company.is_some();
+    news.lines.extend(company.map(|text| (false, format!("[fyi] {text}"))));
     // what the marks mean is said with the first news, and once per quiet period after that
     let legend = !to.heard.contains(&Told::Marks);
     {
         let mut live = engine.live.lock().unwrap();
+        if came {
+            news.lines.extend(live.landing.remove(agent).iter().map(|n| (false, marked(n))));
+        }
         news.lines.extend(live.aside.remove(agent).unwrap_or_default().iter().map(|n| (false, marked(n))));
         if news.digest || focus.is_none() {
             live.digest.insert(agent.to_string(), to.now);

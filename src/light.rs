@@ -5,8 +5,8 @@
 //! out a check do not, but a command that decides that itself is used.
 //!
 //! Here is what an agent hears of it with its steps: a name that meets when it brought others' work in, and
-//! at a refused push that there is `state land`. Git has all of this on the machine where it happens, so nothing
-//! of it is recorded or sent. It runs beside the hook, which waits for it a moment (`WAIT`); later than that
+//! that there is `state land`, with a prompt that asks for its work on main, or else at a refused push. Git
+//! has all of this on the machine where it happens, so nothing of it is recorded or sent. It runs beside the hook, which waits for it a moment (`WAIT`); later than that
 //! it goes with the next step.
 
 pub mod judge;
@@ -51,6 +51,8 @@ pub struct Seat {
     passed: Vec<Passed>,
     /// the widest check that passed here
     check: Option<Check>,
+    /// the agents here that know of `state land`
+    named: std::collections::HashSet<String>,
 }
 
 /// `STATE_LIGHT=off` for a machine.
@@ -91,6 +93,69 @@ pub fn watch(engine: &Engine, places: &[String], command: &str) {
             Known { others: others.is_some(), check: seat.check.clone().or(others), passed: seat.passed.clone() }.leave(&root, Known::SEEN);
         }
     }
+}
+
+/// A prompt came that asks for the work on the main branch, where others land too: its agent hears of `state land`
+/// before it has merged and checked for nothing. A project that says otherwise, in the prompt or by a rule of
+/// its server, hears nothing.
+pub fn asked(engine: &Engine, agent: &str, place: &crate::git::GitInfo, prompt: &str) {
+    // (git is asked only for a prompt that may be about this)
+    let speaks = || { let p = prompt.to_lowercase(); ONTO_IT.iter().any(|w| p.contains(w)) };
+    if engine.remote || off() || !speaks() {
+        return;
+    }
+    let root = engine.real(&place.toplevel);
+    let base = base_branch(&root);
+    let of = base.strip_prefix("origin/").unwrap_or(&base);
+    // (who works on that branch itself has nothing to land)
+    let own = git(&root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
+    if of.is_empty() || own.trim() == of || !wants_it_on(prompt, of) || off_here(&root) || repo::is_ruled(engine, &place.repo, of) {
+        return;
+    }
+    let alone = crate::company::alone(engine, agent);
+    let seat = seat(engine, &place.toplevel);
+    let Ok(mut seat) = seat.try_lock() else { return };
+    if seat.named.contains(agent) {
+        return;
+    }
+    if !alone {
+        seat.named.insert(agent.to_string());
+    }
+    let remote = if base != of { " --push" } else { "" };
+    let text = format!("Others land on {} too. So commit, check your branch once, and run `{} land{remote}`: it merges {0}, checks again only if what landed concerns your branch, and moves {0}, in one step. Do not merge, check again and push yourself before it: that races with theirs.", name(of, 60), program());
+    let n = Notification { agent: agent.into(), kind: KIND.into(), severity: "high".into(), text, ..Default::default() };
+    let mut live = engine.live.lock().unwrap();
+    if alone {
+        // (it hears so when somebody comes)
+        if live.landing.len() > 200 {
+            live.landing.clear();
+        }
+        live.landing.insert(agent.to_string(), n);
+    } else {
+        live.aside.entry(agent.to_string()).or_default().push(n);
+    }
+}
+
+/// What one does to bring work onto a branch.
+const ONTO_IT: &[&str] = &["push", "merge", "land", "bring", "rebase"];
+
+/// Whether the prompt asks its agent to bring work onto the branch `of` itself, and nowhere says not to.
+fn wants_it_on(prompt: &str, of: &str) -> bool {
+    let of = of.to_lowercase();
+    let mut asked = false;
+    for said in prompt.to_lowercase().split(['\n', ';', '!', '?']).flat_map(|l| l.split(". ")) {
+        let words: Vec<&str> = said.split(|c: char| c.is_whitespace() || "`\"'’():,".contains(c)).map(|w| w.trim_end_matches('.')).filter(|w| !w.is_empty()).collect();
+        let has = |all: &[&str]| words.iter().any(|w| all.contains(w));
+        let to = words.windows(2).any(|w| w[1].strip_prefix("origin/").unwrap_or(w[1]) == of && (["to", "onto", "into", "head", "origin"].contains(&w[0]) || w[0] == "on" && has(&["land"])));
+        if !to || !has(ONTO_IT) {
+            continue;
+        }
+        if has(&["not", "never", "don", "nobody", "without", "pr", "prs"]) || said.contains("pull request") {
+            return false;
+        }
+        asked = true;
+    }
+    asked
 }
 
 /// A step as the light sees it.
@@ -225,15 +290,19 @@ impl Job {
     }
 
     /// What this step means for what others landed.
-    fn brought(&self, seat: &Seat, came: &[Move], head: &str, repo: &str) -> Option<(&'static str, String)> {
+    fn brought(&self, seat: &mut Seat, came: &[Move], head: &str, repo: &str) -> Option<(&'static str, String)> {
         let others = came.iter().any(|m| matches!(m.what, What::Came { .. } | What::ByHand { .. }));
         if !others && self.line.pushes.is_empty() && self.refusals.is_empty() || off_here(&self.root) {
             return None;
         }
-        let (refused, done) = self.pushed(head, seat.check.clone().or_else(|| repo::check(&self.engine, repo, &self.root)));
+        let (refused, done) = self.pushed(head, seat.check.clone().or_else(|| repo::check(&self.engine, repo, &self.root)), seat.named.contains(&self.agent));
         if let Some((of, line)) = refused {
             // (where the server keeps pushes off it, that is no way in)
-            return (!repo::is_ruled(&self.engine, repo, &of)).then_some(("high", line));
+            let open = !repo::is_ruled(&self.engine, repo, &of);
+            if open {
+                seat.named.insert(self.agent.clone());
+            }
+            return open.then_some(("high", line));
         }
         let landed = self.landed(came, done)?;
         // what the branch has seen: at its last check, or before this step
@@ -285,8 +354,8 @@ impl Job {
     }
 
     /// Whether the step pushed to the branch that all land on: what to say if that was refused because it
-    /// had moved, and whether it went through.
-    fn pushed(&self, head: &str, check: Option<Check>) -> (Option<(String, String)>, bool) {
+    /// had moved, and whether it went through. `named`: it knows what `state land` does.
+    fn pushed(&self, head: &str, check: Option<Check>, named: bool) -> (Option<(String, String)>, bool) {
         // the last push of the line; one that a script made shows only in what it printed
         let push = self.line.pushes.iter().rfind(|p| self.is_here(p));
         let base = base_branch(&self.root);
@@ -314,7 +383,9 @@ impl Job {
             Some(c) => (format!(" ({})", crate::reactor::code(&c.run, 120)), ""),
             None => (String::new(), " Add --check 'the command that checks your work': State has seen none pass here yet."),
         };
-        (Some((of.to_string(), format!("{} moved{new} meanwhile, so your push was refused. `{} land{remote}` does it in one step: it merges, checks again{which} only if what landed concerns your branch, and moves {0} at once.{unknown}", name(of, 60), program()))), false)
+        let how = if named { String::new() } else { format!(" does it in one step: it merges, checks again{which} only if what landed concerns your branch, and moves {} at once", name(of, 60)) };
+        let run = if named { "Run " } else { "" };
+        (Some((of.to_string(), format!("{} moved{new} meanwhile, so your push was refused. {run}`{} land{remote}`{how}.{unknown}", name(of, 60), program()))), false)
     }
 
     fn count(&self, commits: &[tell::Commit], of: &str) -> String {

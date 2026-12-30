@@ -211,7 +211,13 @@ impl Step<'_> {
             bodies.extend(words);
         }
         self.record(bodies);
-        if self.hold { String::new() } else { deliver(self.engine, &self.agent, 6) }
+        if self.hold {
+            return String::new();
+        }
+        if let Some(place) = &self.place {
+            crate::light::asked(self.engine, &self.agent, place, prompt);
+        }
+        deliver(self.engine, &self.agent, 6)
     }
 
     fn before_tool(&self, bodies: Vec<Body>) -> Answer {
