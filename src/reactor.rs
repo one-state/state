@@ -584,7 +584,7 @@ fn planned(s: &State, idx: &Index, now: Ms, agent: &str, text: &str, resources: 
             };
             // (a prompt that names a file is no plan yet)
             if declared && told.insert(other.clone()) {
-                out.push(notify(&other, "intention", "info", format!("{me} is about to work on {} (you {you} it): {}", short(r), quote_to(text, 120)), vec![r.clone()], format!("intent:{agent}:{other}")));
+                out.push(notify(&other, "intention", "info", format!("{me}{}{} (you {you} it): {}", crate::delivery::ABOUT_TO, short(r), quote_to(text, 120)), vec![r.clone()], format!("intent:{agent}:{other}")));
             }
             let slot = match how { "edits" => 0, "claims" => 1, _ => 2 };
             elsewhere |= !one_folder(s, agent, &other, r);
@@ -594,7 +594,7 @@ fn planned(s: &State, idx: &Index, now: Ms, agent: &str, text: &str, resources: 
         }
         let parts: Vec<String> = on.iter().filter(|(_, who)| !who.is_empty()).map(|(what, who)| format!("{} {what}", few(who))).collect();
         if !parts.is_empty() {
-            out.push(notify(agent, "intention", "info", format!("Others on {}: {}. {}", short(r), parts.join("; "), if elsewhere { "Pull before you push." } else { "They work in this same folder: tell them (state_tell) if you change something they rely on." }), vec![r.clone()], format!("intent-on:{agent}:{r}")));
+            out.push(notify(agent, "intention", "info", format!("{}{}: {}. {}", crate::delivery::OTHERS_ON, short(r), parts.join("; "), if elsewhere { crate::delivery::PULL } else { "They work in this same folder: tell them (state_tell) if you change something they rely on." }), vec![r.clone()], format!("intent-on:{agent}:{r}")));
         }
     }
 }
@@ -618,6 +618,16 @@ pub(crate) fn all_heard_it(s: &State, idx: &Index, d: &Decision) -> bool {
     let now = now_ms();
     let heard = heard_from_the_human(s, now, d);
     !heard.is_empty() && audience(s, idx, d, now).iter().all(|a| s.same_family(a, &d.by) || heard.contains(a))
+}
+
+/// What the reason of a decision says beyond its title: agents often begin it with the title once more.
+fn beyond<'a>(title: &str, why: &'a str) -> &'a str {
+    let title = title.trim().trim_end_matches(['.', '…']);
+    match why.trim().strip_prefix(title) {
+        // (a word that only begins like it is another one)
+        Some(rest) if !title.is_empty() && !rest.starts_with(|c: char| c.is_alphanumeric()) => rest.trim_start_matches(|c: char| c.is_whitespace() || ".,;:—–-".contains(c)),
+        _ => why.trim(),
+    }
 }
 
 /// A decision was made: whoever chose otherwise on the topic hears that the two disagree, and the
@@ -665,7 +675,8 @@ fn decided(s: &State, idx: &Index, now: Ms, d: &Decision, out: &mut Vec<Body>) {
     let instead = old.map(|o| format!(", in place of {} {}", o.id, crate::words::quote_to(&o.title, 80))).unwrap_or_default();
     for a in audience(s, idx, d, now) {
         if !told.contains(&a) {
-            let why = if d.rationale.is_empty() { String::new() } else { format!(" (why: {})", crate::words::quote_to(&d.rationale, if is_operator(&d.by) { crate::words::SHORT } else { 160 })) };
+            let why = beyond(&d.title, &d.rationale);
+            let why = if why.is_empty() { String::new() } else { format!(" (why: {})", crate::words::quote_to(why, if is_operator(&d.by) { crate::words::SHORT } else { 120 })) };
             let text = if is_operator(&d.by) { format!("Your human decided: {} ({}){instead}{why}. It applies to work already done and under way, yours included.", quote(&d.title), d.id) } else { format!("New decision by {}: {} ({}){instead}{why}", s.agent_label(&d.by), quote(&d.title), d.id) };
             let n = notify(&a, "decision", sev, text, vec![d.id.clone()], format!("decision:{}", d.id));
             out.push(said(&d.by, n));
