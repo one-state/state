@@ -235,7 +235,6 @@ use std::io::{Read, Write};
 use std::time::Duration;
 use usage::fail;
 
-#[cfg(target_env = "musl")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
