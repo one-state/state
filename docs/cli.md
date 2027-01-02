@@ -263,7 +263,7 @@ state recall --close r1f "repaired on every branch"
 ### `state value [DAYS]`
 
 What State did for the team over the last `DAYS` (default 7) and what it cost the agents, from
-the event log. From the 12-agent run in [State against no State](scale.md#state-against-no-state):
+the event log. From a run of [Twelve agents, one set of rules](case-twelve-agents.md):
 
 ```
 Last 7 days: 12 agents, 12 agent-hours of work.
